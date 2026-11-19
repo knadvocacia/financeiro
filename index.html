@@ -365,7 +365,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v14.9';
+const VERSAO_APP = 'v15.0';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -953,7 +953,8 @@ const MODULOS = [
   {k:'comissoes', t:'Comissões', i:'%'},
   {g:'Gestão'},
   {k:'painel', t:'Painel e DRE', i:'◧'},
-  {k:'resumo', t:'Resumo', i:'∑'}
+  {k:'resumo', t:'Resumo', i:'∑'},
+  {k:'exec', t:'EXEC', i:'▦'}
 ];
 /* ══════════════════ PERFIL DE CONSULTA: SÓ LEITURA ══════════════════
    O perfil CONSULTA não altera nada: não lança, não edita, não exclui, não
@@ -1094,7 +1095,7 @@ function render(){
   pintarNav();
   const f = { conciliacao:telaConciliacao, corrente:telaContaCorrente, lancamentos:telaLancamentos,
               receber:telaReceber, recebidas:telaRecebidas, pagar:telaPagar, pagas:telaPagas,
-              comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo }[ABA];
+              comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo, exec:telaExec }[ABA];
   $('#tela').innerHTML = f ? f()
     : vazio('Sem abas liberadas','Peça ao administrador para liberar o acesso do seu usuário.');
 }
@@ -1657,7 +1658,7 @@ const ABAS_SISTEMA = [
   ['conciliacao','Conciliação bancária'], ['corrente','Conta corrente'], ['lancamentos','Lançamentos'],
   ['receber','Contas a receber'], ['recebidas','Contas recebidas'], ['pagar','Contas a pagar'],
   ['pagas','Contas pagas'], ['comissoes','Comissões'], ['painel','Painel e DRE'], ['resumo','Resumo'],
-  ['config','Configurações'], ['conferencia','Conferência com a nuvem']
+  ['config','Configurações'], ['conferencia','Conferência com a nuvem'], ['exec','EXEC']
 ];
 const abasDoUsuario = u => String((u && u.ABAS) || '').toUpperCase() === 'TODAS' ? ABAS_SISTEMA.map(a => a[0])
   : String((u && u.ABAS) || '').split('|').filter(Boolean);
@@ -2387,6 +2388,146 @@ function telaLancamentos(){
     + rodapeTotal(L.length, 'Total dos acordos', comData ? 4 : 3,
         [somaCampo(L,'VALOR_TOTAL'), somaCampo(L,'SUCUMBENCIA')], 3)
     + '</table></div></div>';
+}
+
+/* ══════════════════ EXEC ══════════════════
+   Tudo que foi marcado como "cálculo feito pela EXEC", num lugar só: os acordos
+   e também as contas a receber avulsas, que carregam a mesma marca. Antes a
+   marca só aparecia como etiqueta solta na lista de lançamentos, sem filtro e
+   sem soma, e não havia como tirar a relação do período. */
+const ehExec = r => String((r && r.EXEC) || '').toUpperCase() === 'SIM';
+function dadosExec(){
+  const t = FILTROS.busca, de = FILTROS.exDe || '', ate = FILTROS.exAte || '',
+        fPra = FILTROS.exPra || '', fCat = FILTROS.exCat || '';
+  /* o período olha a data do acordo; acordo sem data entra pela data de
+     cadastro, senão ele sumiria de qualquer relação com período */
+  const dataAcordo = l => String(l.DATA_ACORDO || '').slice(0,10)
+    || String(l.CRIADO_EM || '').slice(0,10);
+  const acordos = (DB.LANCAMENTOS||[]).filter(ehExec)
+    .filter(l => casa(l, ['PASTA','CLIENTE','N_PROCESSO','PRACA','DOC','SUBCLASSE','ADVOGADO'], t))
+    .filter(l => (!fPra || l.PRACA === fPra) && (!fCat || l.SUBCLASSE === fCat))
+    .filter(l => entreDatas(dataAcordo(l), de, ate))
+    .map(l => {
+      const ps = (DB.PARCELAS||[]).filter(p => p.LANC_ID === l.ID);
+      const recb = ps.filter(p => p.STATUS === 'Recebida');
+      const recebido = rd(recb.reduce((sm,p) => sm + n(p.VALOR_CREDITADO || p.VALOR), 0));
+      const previsto = rd(ps.reduce((sm,p) => sm + n(p.VALOR), 0));
+      return {l, data:dataAcordo(l), ps, recb, recebido, previsto,
+              aberto: rd(previsto - recebido)};
+    })
+    .sort((a2,b2) => String(b2.data).localeCompare(String(a2.data)));
+  const avulsas = (DB.CONTAS_RECEBER||[]).filter(ehExec)
+    .filter(c => casa(c, ['DESCRICAO','CLIENTE','PASTA','N_PROCESSO','PRACA','CATEGORIA'], t))
+    .filter(c => (!fPra || c.PRACA === fPra) && (!fCat || c.CATEGORIA === fCat))
+    .filter(c => entreDatas(c.STATUS === 'Recebido' ? c.DATA_RECEB : c.VENCIMENTO, de, ate))
+    .sort((a2,b2) => String(b2.VENCIMENTO||'').localeCompare(String(a2.VENCIMENTO||'')));
+  return {acordos, avulsas,
+    total:   somaCampo(acordos.map(x => x.l), 'VALOR_TOTAL'),
+    suc:     somaCampo(acordos.map(x => x.l), 'SUCUMBENCIA'),
+    recebido: rd(acordos.reduce((sm,x) => sm + x.recebido, 0)),
+    aberto:   rd(acordos.reduce((sm,x) => sm + x.aberto, 0)),
+    avulso:   somaCampo(avulsas, 'VALOR')};
+}
+function telaExec(){
+  const d = dadosExec();
+  const cats = [...new Set((DB.LANCAMENTOS||[]).filter(ehExec).map(l => l.SUBCLASSE)
+    .concat((DB.CONTAS_RECEBER||[]).filter(ehExec).map(c => c.CATEGORIA)))]
+    .filter(Boolean).sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
+  const pracas = [...new Set((DB.LANCAMENTOS||[]).filter(ehExec).map(l => l.PRACA)
+    .concat((DB.CONTAS_RECEBER||[]).filter(ehExec).map(c => c.PRACA)))]
+    .filter(Boolean).sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
+
+  const linhasAc = d.acordos.length ? d.acordos.map(x => {
+    const l = x.l, pct = x.previsto ? Math.round(x.recebido / x.previsto * 100) : 0;
+    return '<tr>'
+      + '<td>'+(l.DATA_ACORDO ? dataBR(l.DATA_ACORDO) : '—')
+        + (l.ADVOGADO ? '<div class="mini">'+esc(l.ADVOGADO)+'</div>' : '')+'</td>'
+      + '<td>'+pastaCliente(l.PASTA, l.CLIENTE)+clipeAnexos(l)+'</td>'
+      + '<td>'+esc(l.N_PROCESSO||'—')+'<div class="mini">'+esc(l.PRACA||'')+'</div></td>'
+      + '<td>'+esc(l.SUBCLASSE||'—')
+        + (l.SUBCATEGORIA ? '<div class="mini">'+esc(l.SUBCATEGORIA)+'</div>' : '')+'</td>'
+      + '<td class="num">'+nMoeda(l.VALOR_TOTAL)+'</td>'
+      + '<td class="num">'+nMoeda(l.SUCUMBENCIA)+'</td>'
+      /* o andamento das parcelas vai junto do valor recebido, em vez de uma
+         coluna só para ele: com dez colunas a tabela pedia rolagem lateral */
+      + '<td class="num">'+nMoeda(x.recebido)
+        + '<div class="mini">'+x.recb.length+' de '+x.ps.length+' parcelas</div>'
+        + '<div class="barra"><i style="width:'+pct+'%"></i></div></td>'
+      + '<td class="num'+(x.aberto ? '' : ' ok')+'">'+nMoeda(x.aberto)+'</td>'
+      + '<td style="text-align:right;white-space:nowrap">'
+      + '<button class="btn sm sec" onclick="verParcelas(\''+l.ID+'\')">Parcelas</button> '
+      + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formLanc(\''+l.ID+'\')">Editar</button>')
+      + seloAutoria(l) + '</td></tr>';
+  }).join('') : '<tr><td colspan="9">'
+      + vazio('Nenhum acordo da EXEC no período',
+              'Marque "Cálculo feito pela EXEC" no lançamento para ele aparecer aqui.')+'</td></tr>';
+
+  const linhasAv = d.avulsas.map(c => '<tr>'
+    + '<td>'+dataBR(c.VENCIMENTO)+'</td>'
+    + '<td>'+esc(c.DESCRICAO||'—')+'<div class="mini">'+esc(c.CLIENTE||'')+'</div></td>'
+    + '<td>'+esc(c.N_PROCESSO||'—')+'<div class="mini">'+esc(c.PRACA||'')+'</div></td>'
+    + '<td>'+esc(c.CATEGORIA||'—')+'</td>'
+    + '<td class="num">'+nMoeda(c.VALOR)+'</td>'
+    + '<td><span class="tag '+(c.STATUS==='Recebido'?'t-ok':'t-pend')+'">'+esc(c.STATUS||'—')
+      + (c.DATA_RECEB ? ' '+dataBR(c.DATA_RECEB) : '')+'</span></td>'
+    + '<td style="text-align:right;white-space:nowrap">'
+    + (soLeitura() ? '' : '<button class="btn sm sec" onclick="editarDoDRE(\'receber\',\''+c.ID+'\')">Editar</button>')
+    + seloAutoria(c) + '</td></tr>').join('');
+
+  return cabec('EXEC', 'Acordos e recebimentos marcados como calculados pela EXEC',
+      '<button class="btn sec" onclick="exportarExec()">Baixar planilha</button>')
+    + '<div class="kpis">'
+    + kpi('Acordos da EXEC', d.acordos.length, 'no período filtrado', 'd')
+    + kpi('Valor dos acordos', moeda(d.total), 'soma do valor total', 'p')
+    + kpi('Já recebido', moeda(d.recebido), 'parcelas creditadas', 'o')
+    + kpi('A receber', moeda(d.aberto), 'parcelas em aberto', 'a')
+    + '</div>'
+    + '<div class="filtros">' + campoBusca('Pasta, cliente, processo, advogado…')
+    + inp('exDe','Período de', FILTROS.exDe||'', '', 'date', 'onchange="setF(\'exDe\',this.value)"')
+    + inp('exAte','até', FILTROS.exAte||'', '', 'date', 'onchange="setF(\'exAte\',this.value)"')
+    + sel('exCat','Categoria', [['','Todas']].concat(cats.map(c => [c,c])), FILTROS.exCat||'', '',
+        'onchange="setF(\'exCat\',this.value)"')
+    + sel('exPra','Praça', [['','Todas']].concat(pracas.map(c => [c,c])), FILTROS.exPra||'', '',
+        'onchange="setF(\'exPra\',this.value)"')
+    + '<div class="campo limpar"><label>&nbsp;</label>'
+      + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
+    + '</div>'
+    + '<p class="mini" style="margin:-6px 0 12px">O período olha a <b>data do acordo</b> nos acordos e o '
+    + '<b>vencimento</b> (ou a data do recebimento, se já recebido) nas contas a receber avulsas.</p>'
+    + '<div class="card"><h3>Acordos</h3><div class="tw"><table><thead><tr>'
+    + '<th>Data do acordo</th><th>Pasta / cliente</th><th>Processo / praça</th><th>Categoria</th>'
+    + '<th class="num">Valor total</th><th class="num">Sucumbência</th><th class="num">Recebido</th>'
+    + '<th class="num">A receber</th><th></th></tr></thead>'
+    + '<tbody>'+linhasAc+'</tbody>'
+    + rodapeTotal(d.acordos.length, 'Total dos acordos da EXEC', 4,
+        [d.total, d.suc, d.recebido, d.aberto], 1)
+    + '</table></div></div>'
+    + (d.avulsas.length
+       ? '<div class="card"><h3>Contas a receber avulsas</h3>'
+         + '<p class="mini">Recebimentos lançados fora de um acordo e marcados como calculados pela EXEC.</p>'
+         + '<div class="tw"><table><thead><tr>'
+         + '<th>Vencimento</th><th>Descrição / cliente</th><th>Processo / praça</th><th>Categoria</th>'
+         + '<th class="num">Valor</th><th>Situação</th><th></th></tr></thead>'
+         + '<tbody>'+linhasAv+'</tbody>'
+         + rodapeTotal(d.avulsas.length, 'Total avulso', 4, [d.avulso], 2)
+         + '</table></div></div>'
+       : '');
+}
+function exportarExec(){
+  const d = dadosExec();
+  const cab = ['Tipo','Data','Pasta','Cliente','Processo','Praça','Categoria','Subcategoria',
+               'Advogado','Valor total','Sucumbência','Recebido','A receber','Parcelas recebidas',
+               'Parcelas','Situação'];
+  const linhas = d.acordos.map(x => ['Acordo', dataBR(x.l.DATA_ACORDO) || dataBR(x.data),
+      x.l.PASTA||'', x.l.CLIENTE||'', x.l.N_PROCESSO||'', x.l.PRACA||'', x.l.SUBCLASSE||'',
+      x.l.SUBCATEGORIA||'', x.l.ADVOGADO||'', n(x.l.VALOR_TOTAL), n(x.l.SUCUMBENCIA),
+      x.recebido, x.aberto, x.recb.length, x.ps.length, x.l.STATUS||''])
+    .concat(d.avulsas.map(c => ['Conta a receber', dataBR(c.VENCIMENTO), c.PASTA||'', c.CLIENTE||'',
+      c.N_PROCESSO||'', c.PRACA||'', c.CATEGORIA||'', c.SUBCATEGORIA||'', '',
+      n(c.VALOR), 0, c.STATUS === 'Recebido' ? n(c.VALOR) : 0,
+      c.STATUS === 'Recebido' ? 0 : n(c.VALOR), '', '', c.STATUS||'']));
+  if (!linhas.length) return toast('Nada para exportar com estes filtros.','erro');
+  baixarExcel('exec', cab, linhas, 'EXEC');
 }
 
 /* ── Formulário de lançamento ── */
@@ -7324,11 +7465,11 @@ function dadosComissoes(){
       base: rd(recs.reduce((t2,r) => t2 + n(r.base), 0)),
       porCom: coms.map(c => rd(recs.reduce((t2,r) =>
         t2 + n((r.itens.find(x => x.COMISSIONADO_ID === c.ID)||{}).VALOR), 0))),
-      // o que ainda não foi pago, do mesmo conjunto filtrado
-      porComAberto: coms.map(c => rd(recs.reduce((t2,r) => {
-        const it = r.itens.find(x => x.COMISSIONADO_ID === c.ID);
-        return t2 + (it && it.STATUS !== 'Paga' ? n(it.VALOR) : 0);
-      }, 0)))
+      /* quantos recebimentos geraram comissão para cada um. O "em aberto" saiu:
+         a comissão é paga na folha, fora do sistema, então nada aqui vira
+         "pago" e o valor em aberto era sempre o total — número sem uso. */
+      porComQtd: coms.map(c => recs.filter(r =>
+        r.itens.some(x => x.COMISSIONADO_ID === c.ID)).length)
     }
   };
 }
@@ -7377,7 +7518,7 @@ function telaComissoes(){
     + '<td class="num">'+nMoeda(r.base)+'</td>'
     + coms.map(c => { const it = r.itens.find(x => x.COMISSIONADO_ID === c.ID);
         if (it) return '<td class="num">' + nMoeda(it.VALOR) + '<div class="mini">' + nMoeda(it.PCT) + '% de '
-          + moeda(it.BASE) + (it.STATUS === 'Paga' ? ' · paga' : '') + '</div></td>';
+          + moeda(it.BASE) + '</div></td>';
         const m2 = motivoSemComissao(r, c.ID);
         return '<td class="num">' + (m2
           ? '<span class="tag t-pend" title="'+esc(m2.ajuda)+'">'+esc(m2.curto)+'</span>'
@@ -7396,7 +7537,7 @@ function telaComissoes(){
      junto do salário, então uma conta a pagar separada duplicaria o valor.
      Esta tela é o relatório do que cada um tem a receber no período. */
   return cabec('Comissões', 'Base de cálculo: a parte do escritório sem a tarifa bancária. '
-      + 'O pagamento sai na folha — por isso não há envio para contas a pagar.',
+      + 'Tela de consulta: o pagamento entra na folha, junto do salário.',
       '<button class="btn sec" onclick="abrirConfig(\'regras\')">Comissionados e regras</button>'
     + '<button class="btn sec" onclick="verificarComissoes()">Atualizar pelas regras</button>'
     + '<button class="btn sec" onclick="imprimirComissoes()">Imprimir / PDF</button>'
@@ -7407,7 +7548,7 @@ function telaComissoes(){
           (mes ? mesBR(mes) : 'todo o período')
           + (t ? ' · busca: ' + t : '') + ' · ' + recs.length + ' recebimento(s)', 'p')
     + coms.map((c,i) => kpi(c.NOME, moeda(dc.totais.porCom[i]),
-          moeda(dc.totais.porComAberto[i]) + ' em aberto', 'b')).join('')
+          dc.totais.porComQtd[i] + ' recebimento(s)', 'b')).join('')
     + '</div>'
     + '<div class="filtros">' + campoBusca('Cliente, pasta, subclasse…')
     + selMes('fMesC', mes, mesesComComissao())
@@ -9795,8 +9936,8 @@ function avisoComissoesPendentes(){
   if (p.foraPraca) partes.push('<b>' + p.foraPraca + '</b> com regra barrada pela praça');
   return '<div class="card" style="border-left:3px solid var(--brass)"><div class="corpo">'
     + '<p class="mini" style="margin:0">' + partes.join(' · ') + '. '
-    + 'O recálculo roda sozinho a cada mudança de valor ou de regra; o que sobra aqui é o que ele não pôde '
-    + 'mexer — comissão já paga ou já enviada — ou o que veio de outro computador. '
+    + 'O recálculo roda sozinho a cada mudança de valor ou de regra; o que sobra aqui é o que veio de '
+    + 'outro computador ou de antes da regra existir. '
     + '<button class="btn sm" style="margin-left:6px" onclick="verificarComissoes()">Ver e atualizar</button>'
     + '</p></div></div>';
 }
