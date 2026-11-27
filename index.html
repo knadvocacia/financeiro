@@ -41,6 +41,8 @@ a{color:var(--brand)}
 .campo input,.campo select,.campo textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);background:#fff}
 .campo input:focus,.campo select:focus,.campo textarea:focus{border-color:var(--brand);outline:none;box-shadow:0 0 0 3px var(--brand-l)}
 .btn{background:var(--brand);color:#fff;border:0;border-radius:var(--r);padding:9px 16px;font-weight:600;font-size:13px}
+/* link com cara de botão (Baixar, Abrir em outra aba) não vem sublinhado */
+a.btn{text-decoration:none;display:inline-block;line-height:1.3}
 .btn:hover{background:var(--brand-d)}
 .btn.sec{background:#fff;color:var(--ink);border:1px solid var(--line)}
 .btn.sec:hover{background:var(--surface2)}
@@ -193,6 +195,8 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .t-ok{background:var(--pos-l);color:var(--pos)}
 .t-ni{background:var(--neg-l);color:var(--neg)}
 .t-neutro{background:var(--line2);color:var(--ink2)}
+/* repasse que não existe: é um problema, não um aviso */
+.t-neg{background:var(--neg-l);color:var(--neg)}
 .pos{color:var(--pos)} .neg{color:var(--neg)}
 .selo{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:12px;font-weight:700;cursor:help}
 .selo.ok{background:var(--pos-l);color:var(--pos);border:1px solid var(--pos)}
@@ -206,6 +210,7 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .filtros{display:flex;gap:9px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px}
 .filtros .campo{margin:0;min-width:0;flex:1 1 112px}
 .filtros .campo.busca{flex:2 1 170px}
+.filtros .campo.mes{flex:1 1 150px}
 .filtros .campo input,.filtros .campo select{width:100%;min-width:0}
 .filtros .campo label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .filtros .campo.limpar{flex:0 0 auto}
@@ -215,6 +220,9 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 /* ── KPIs ── */
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px}
 .kpi{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 15px}
+/* cartão que filtra a lista abaixo (comissões) */
+.kpi.clicavel:hover{border-color:var(--brass)}
+.kpi.clicavel.sel{border-color:var(--brass);box-shadow:inset 0 0 0 1px var(--brass)}
 .kpi .rot{font-size:11.5px;color:var(--ink2);margin-bottom:5px}
 .kpi .val{font-family:'IBM Plex Mono',monospace;font-size:22px;font-weight:600;letter-spacing:-.5px}
 .kpi .sub{font-size:11.5px;color:var(--ink3);margin-top:3px}
@@ -244,6 +252,10 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .modal .corpo{padding:20px;max-height:70vh;overflow-y:auto}
 .modal .rodape{padding:13px 20px;border-top:1px solid var(--line2);display:flex;gap:9px;justify-content:flex-end;background:var(--surface2);border-radius:0 0 9px 9px}
 .grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+/* área de arrastar planilha */
+.solta{border:2px dashed var(--line);border-radius:10px;padding:22px 16px;text-align:center;cursor:pointer;background:var(--line2);display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.solta:hover,.solta.sobre{border-color:var(--brand);background:var(--surface)}
+.solta b{font-size:14px}
 /* juntar categorias: a lista de origens rola dentro do quadro para caber
    dezenas de categorias sem empurrar o resto do modal para fora da tela */
 .gradeMover{display:grid;grid-template-columns:minmax(200px,1fr) minmax(220px,1.1fr);gap:14px}
@@ -365,7 +377,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v15.0';
+const VERSAO_APP = 'v15.6';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -829,7 +841,7 @@ function descreveResposta(j){
 async function cargaPorAba(){
   // mesma lista de abas do servidor, os cadastros primeiro e o extrato no fim
   const abas = ['CONFIG','USUARIOS','PRACAS','CONTAS_BANCO','FAVORECIDOS','SUBCLASSES',
-                'SUBCATEGORIAS','COMISSIONADOS','REGRAS_COMISSAO','LANCAMENTOS','PARCELAS',
+                'SUBCATEGORIAS','CENTROS_CUSTO','COMISSIONADOS','REGRAS_COMISSAO','LANCAMENTOS','PARCELAS',
                 'CONTAS_PAGAR','CONTAS_RECEBER','COMISSOES','ANEXOS','EXTRATO'];
   const out = {};
   let vieram = 0;
@@ -998,7 +1010,8 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'formComissionado','formConta','formFavorecido','formPraca','formRegra','formSubcat',
   'formSubclasse','formUsuario','formImportar','formImportarCP','formImportarAcordos',
   'formVincularVarios','formJuntarCreditos','escolherManual','editarAntesDeVincular',
-  'marcarNaoIdentificado','painelSemDados'];
+  'marcarNaoIdentificado','painelSemDados',
+  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'addCentro'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -1369,12 +1382,12 @@ function abrirConfig(aba){
   if (soLeitura()) return toast('Perfil de consulta não abre as configurações.','erro');
   CFGABA = aba || CFGABA;
   const abas = [['contas','Contas bancárias'],['favorecidos','Favorecidos'],['pracas','Praças'],
-                ['subclasses','Categorias'],['subcats','Subcategorias'],['usuarios','Usuários'],
-                ['regras','Regras de comissão'],['geral','Geral']];
+                ['subclasses','Categorias'],['subcats','Subcategorias'],['centros','Centros de custo'],
+                ['usuarios','Usuários'],['regras','Regras de comissão'],['geral','Geral']];
   const menu = '<div class="subtabs">' + abas.map(([k,t]) =>
     '<button class="'+(CFGABA===k?'on':'')+'" onclick="abrirConfig(\''+k+'\')">'+t+'</button>').join('') + '</div>';
   const corpo = { contas:cfgContas, favorecidos:cfgFavorecidos, pracas:cfgPracas, usuarios:cfgUsuarios,
-                  subclasses:cfgSubclasses, subcats:cfgSubcats,
+                  subclasses:cfgSubclasses, subcats:cfgSubcats, centros:cfgCentros,
                   comissionados:cfgRegras, regras:cfgRegras, geral:cfgGeral }[CFGABA]();
   modal('Configurações', menu + corpo, '<button class="btn sec" onclick="fecharModal()">Fechar</button>', 'larga');
 }
@@ -1507,6 +1520,29 @@ function optsFavorecidos(){
 }
 
 /* Subcategorias — um segundo nível dentro de uma categoria */
+/* Categoria que tem subcategoria cadastrada exige uma: lançamento sem ela
+   deixa um buraco no DRE, que abre por subcategoria, e ninguém volta depois
+   para preencher. Vale nas quatro telas de lançamento e na edição em massa. */
+function faltaSubcat(cat, sub){
+  const c = String(cat||'').trim();
+  if (!c || String(sub||'').trim()) return '';
+  const L = subcatsDe(c);
+  return L.length ? 'A categoria "' + c + '" exige subcategoria. Escolha uma: ' + L.join(', ') + '.' : '';
+}
+/* Centro de custo: a que parte do escritório a despesa pertence. Vem da
+   planilha de contas a pagar e, como categoria e subcategoria, só o master
+   cria — inclusive importando. */
+const centrosCusto = () => (DB.CENTROS_CUSTO||[])
+  .filter(c => String(c.ATIVO||'SIM').toUpperCase() !== 'NAO')
+  .map(c => c.NOME)
+  .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
+const ehCentroConhecido = nome => !String(nome||'').trim()
+  || (DB.CENTROS_CUSTO||[]).some(c => chaveCat(c.NOME) === chaveCat(nome));
+function garantirCentro(nome){
+  const nm = tit(nome);
+  if (!nm || ehCentroConhecido(nm) || !ehMaster()) return null;
+  return {aba:'CENTROS_CUSTO', registro:{ID:uid('cc'), NOME:nm, ATIVO:'SIM'}};
+}
 const subcatsDe = categoria => (DB.SUBCATEGORIAS||[])
   .filter(s => s.CATEGORIA === categoria && s.ATIVO !== 'NAO')
   .map(s => s.NOME)
@@ -1872,6 +1908,11 @@ function cfgSubclasses(){
     + (String(s.GRUPO||'').trim() ? ' <span class="tag t-neutro">'+esc(s.GRUPO)+'</span>' : '')+'</td>'
     + '<td style="text-align:right;white-space:nowrap">'
     + '<button class="btn sm sec" onclick="formSubclasse(\''+s.ID+'\')">Editar</button> '
+    /* agrupar estava só em Geral, longe de onde se olha a lista de categorias;
+       daqui já abre com esta marcada para passar tudo a outra */
+    + (ehMaster()
+       ? '<button class="btn sm sec" onclick="verificarMoverCategoria([\''+esc(s.NOME)+'\'])">Agrupar</button> '
+       : '')
     + '<button class="btn sm per" onclick="apagarReg(\'SUBCLASSES\',\''+s.ID+'\',\''+esc(s.NOME)+'\',\'subclasses\')">Excluir</button></td></tr>').join('')
     : '<tr><td colspan="3" class="vazio">Nenhuma categoria cadastrada.</td></tr>';
   return (ehMaster()
@@ -1880,6 +1921,12 @@ function cfgSubclasses(){
       + '<div class="campo" style="margin:0"><label>Tipo</label><select id="novaSubTipo"><option value="Crédito">Crédito</option><option value="Débito">Débito</option></select></div>'
       + '<button class="btn" onclick="addSubclasse()">Adicionar</button></div>'
     : avisoSoMaster('categorias'))
+    + (ehMaster() && L.length > 1
+       ? '<div style="margin-bottom:10px"><button class="btn sec" onclick="verificarMoverCategoria()">'
+         + 'Agrupar categorias</button>'
+         + '<span class="mini" style="margin-left:8px">Passa tudo de uma ou mais categorias para outra '
+         + 'e apaga as que ficarem vazias.</span></div>'
+       : '')
     + '<p class="mini" style="margin-bottom:12px">As de <b>crédito</b> aparecem nos lançamentos, nos recebimentos e nas regras de comissão. '
     + 'As de <b>débito</b> aparecem ao lançar uma conta a pagar. Marque em Editar as que <b>dividem com o cliente</b>.</p>'
     + tabelaSimples([{t:'Categoria'},{t:'Tipo'},{t:''}], linhas);
@@ -1935,6 +1982,39 @@ async function gravarSubclasse(id, antigo){
 }
 
 /* Praças */
+function cfgCentros(){
+  const L = (DB.CENTROS_CUSTO||[]).slice()
+    .sort((a,b) => String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
+  const usos = nome => (DB.CONTAS_PAGAR||[]).filter(c => chaveCat(c.CENTRO_CUSTO) === chaveCat(nome)).length;
+  const linhas = L.length ? L.map(c =>
+    '<tr><td><b>'+esc(c.NOME)+'</b></td>'
+    + '<td><span class="tag '+(String(c.ATIVO||'SIM').toUpperCase()==='NAO'?'t-neutro':'t-ok')+'">'
+      + (String(c.ATIVO||'SIM').toUpperCase()==='NAO'?'Inativo':'Ativo')+'</span></td>'
+    + '<td class="num">'+usos(c.NOME)+'</td>'
+    + '<td style="text-align:right;white-space:nowrap">'
+    + (ehMaster()
+       ? '<button class="btn sm per" onclick="apagarReg(\'CENTROS_CUSTO\',\''+c.ID+'\',\''
+         + esc(c.NOME)+'\',\'centros\')">Excluir</button>' : '')
+    + '</td></tr>').join('')
+    : '<tr><td colspan="4" class="vazio">Nenhum centro de custo cadastrado. '
+      + 'Eles aparecem na conta a pagar e na importação de planilha.</td></tr>';
+  return (ehMaster()
+      ? '<div style="display:flex;gap:8px;margin-bottom:8px;align-items:flex-end;flex-wrap:wrap">'
+        + '<div class="campo" style="flex:1;min-width:200px;margin:0"><label for="novoCentro">Novo centro de custo</label>'
+          + '<input id="novoCentro" placeholder="Ex.: Administrativo"></div>'
+        + '<button class="btn" onclick="addCentro()">Adicionar</button></div>'
+      : avisoSoMaster('centros de custo'))
+    + '<p class="mini" style="margin-bottom:12px">O centro de custo diz a que parte do escritório a despesa '
+    + 'pertence. É preenchido na conta a pagar e vem também na coluna "centro de custo" da planilha.</p>'
+    + tabelaSimples([{t:'Centro de custo'},{t:'Situação'},{t:'Contas', num:true},{t:''}], linhas);
+}
+async function addCentro(){
+  if (bloqueiaNaoMaster('centros de custo')) return;
+  const nome = tit(val('novoCentro'));
+  if (!nome) return toast('Informe o nome do centro de custo.','erro');
+  if (!ehCentroConhecido(nome)) await salvar('CENTROS_CUSTO', {ID:'', NOME:nome, ATIVO:'SIM'});
+  else toast('Esse centro de custo já existe.','erro');
+}
 function cfgPracas(){
   const L = (DB.PRACAS||[]);
   const linhas = L.length ? L.map(f =>
@@ -1943,10 +2023,13 @@ function cfgPracas(){
     + '<td style="text-align:right;white-space:nowrap"><button class="btn sm sec" onclick="formPraca(\''+f.ID+'\')">Editar</button> '
     + '<button class="btn sm per" onclick="apagarReg(\'PRACAS\',\''+f.ID+'\',\''+esc(f.NOME)+'\',\'pracas\')">Excluir</button></td></tr>').join('')
     : '<tr><td colspan="4" class="vazio">Nenhuma praça cadastrada. Só as praças daqui aparecem na hora de lançar um acordo.</td></tr>';
-  return '<div style="display:flex;margin-bottom:12px"><button class="btn" onclick="formPraca()">Nova praça</button></div>'
+  return (ehMaster()
+      ? '<div style="display:flex;margin-bottom:12px"><button class="btn" onclick="formPraca()">Nova praça</button></div>'
+      : avisoSoMaster('praças'))
     + tabelaSimples([{t:'Praça'},{t:'UF'},{t:'Situação'},{t:''}], linhas);
 }
 function formPraca(id){
+  if (!id && bloqueiaNaoMaster('praças')) return;
   const f = (DB.PRACAS||[]).find(x => x.ID === id) || {};
   modal(id ? 'Editar praça' : 'Nova praça',
     '<div class="grade">' + inp('prNome','Nome da praça', f.NOME, 'full') + inp('prUf','UF', f.UF)
@@ -1955,6 +2038,7 @@ function formPraca(id){
 }
 async function gravarPraca(id){
   if (!val('prNome')) return toast('Informe o nome da praça.','erro');
+  if (!id && bloqueiaNaoMaster('praças')) return;
   await salvar('PRACAS', {ID:id||'', NOME:tit(val('prNome')), UF:val('prUf').toUpperCase(), ATIVO:val('prAtivo')});
   abrirConfig('pracas'); render();
 }
@@ -2421,13 +2505,55 @@ function dadosExec(){
     .filter(c => (!fPra || c.PRACA === fPra) && (!fCat || c.CATEGORIA === fCat))
     .filter(c => entreDatas(c.STATUS === 'Recebido' ? c.DATA_RECEB : c.VENCIMENTO, de, ate))
     .sort((a2,b2) => String(b2.VENCIMENTO||'').localeCompare(String(a2.VENCIMENTO||'')));
-  return {acordos, avulsas,
-    total:   somaCampo(acordos.map(x => x.l), 'VALOR_TOTAL'),
-    suc:     somaCampo(acordos.map(x => x.l), 'SUCUMBENCIA'),
-    recebido: rd(acordos.reduce((sm,x) => sm + x.recebido, 0)),
-    aberto:   rd(acordos.reduce((sm,x) => sm + x.aberto, 0)),
-    avulso:   somaCampo(avulsas, 'VALOR')};
+  /* O relatório é do que já entrou: acordo com qualquer parcela conciliada
+     conta como recebido, e o que ainda não teve crédito nenhum fica numa
+     lista à parte, para os números do período não misturarem dinheiro que
+     entrou com dinheiro que talvez entre. */
+  const recebidos = acordos.filter(x => x.recb.length);
+  const aReceber  = acordos.filter(x => !x.recb.length);
+  const avRecebidas = avulsas.filter(c => c.STATUS === 'Recebido');
+  const avAbertas   = avulsas.filter(c => c.STATUS !== 'Recebido');
+  const soma = (arr, campo) => somaCampo(arr.map(x => x.l), campo);
+  return {acordos, avulsas, recebidos, aReceber, avRecebidas, avAbertas,
+    total:   soma(recebidos, 'VALOR_TOTAL'),
+    suc:     soma(recebidos, 'SUCUMBENCIA'),
+    recebido: rd(recebidos.reduce((sm,x) => sm + x.recebido, 0)),
+    aberto:   rd(recebidos.reduce((sm,x) => sm + x.aberto, 0)),
+    totalPrev: soma(aReceber, 'VALOR_TOTAL'),
+    sucPrev:   soma(aReceber, 'SUCUMBENCIA'),
+    previsto:  rd(aReceber.reduce((sm,x) => sm + x.previsto, 0)),
+    avulso:    somaCampo(avRecebidas, 'VALOR'),
+    avulsoPrev: somaCampo(avAbertas, 'VALOR')};
 }
+/* Os meses que têm algo da EXEC, do mais novo para o mais antigo. O acordo
+   entra pela data do acordo e a conta avulsa pelo vencimento ou pelo
+   recebimento — as mesmas datas que o filtro de período usa. */
+function mesesComExec(){
+  const s2 = new Set();
+  (DB.LANCAMENTOS||[]).filter(ehExec).forEach(l => {
+    const m = mesDe(String(l.DATA_ACORDO||'').slice(0,10) || String(l.CRIADO_EM||'').slice(0,10));
+    if (m) s2.add(m);
+  });
+  (DB.CONTAS_RECEBER||[]).filter(ehExec).forEach(c => {
+    const m = mesDe(c.STATUS === 'Recebido' ? c.DATA_RECEB : c.VENCIMENTO);
+    if (m) s2.add(m);
+  });
+  return [...s2].sort().reverse();
+}
+const fimDoMes = ym => { const p = String(ym).split('-');
+  return ym + '-' + String(new Date(+p[0], +p[1], 0).getDate()).padStart(2,'0'); };
+/* escolher o mês é só um atalho para o período: as datas continuam valendo e
+   podem ser ajustadas depois */
+function escolherMesExec(ym){
+  FILTROS.exDe = ym ? ym + '-01' : '';
+  FILTROS.exAte = ym ? fimDoMes(ym) : '';
+  render();
+}
+const mesExecAtual = () => {
+  const de = FILTROS.exDe || '', ate = FILTROS.exAte || '';
+  const m = mesDe(de);
+  return m && de === m + '-01' && ate === fimDoMes(m) ? m : '';
+};
 function telaExec(){
   const d = dadosExec();
   const cats = [...new Set((DB.LANCAMENTOS||[]).filter(ehExec).map(l => l.SUBCLASSE)
@@ -2437,7 +2563,7 @@ function telaExec(){
     .concat((DB.CONTAS_RECEBER||[]).filter(ehExec).map(c => c.PRACA)))]
     .filter(Boolean).sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
 
-  const linhasAc = d.acordos.length ? d.acordos.map(x => {
+  const linhaAc = x => {
     const l = x.l, pct = x.previsto ? Math.round(x.recebido / x.previsto * 100) : 0;
     return '<tr>'
       + '<td>'+(l.DATA_ACORDO ? dataBR(l.DATA_ACORDO) : '—')
@@ -2458,11 +2584,11 @@ function telaExec(){
       + '<button class="btn sm sec" onclick="verParcelas(\''+l.ID+'\')">Parcelas</button> '
       + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formLanc(\''+l.ID+'\')">Editar</button>')
       + seloAutoria(l) + '</td></tr>';
-  }).join('') : '<tr><td colspan="9">'
-      + vazio('Nenhum acordo da EXEC no período',
+  };
+  const vazioAc = txt => '<tr><td colspan="9">'
+      + vazio('Nenhum acordo da EXEC ' + txt,
               'Marque "Cálculo feito pela EXEC" no lançamento para ele aparecer aqui.')+'</td></tr>';
-
-  const linhasAv = d.avulsas.map(c => '<tr>'
+  const linhaAv = c => '<tr>'
     + '<td>'+dataBR(c.VENCIMENTO)+'</td>'
     + '<td>'+esc(c.DESCRICAO||'—')+'<div class="mini">'+esc(c.CLIENTE||'')+'</div></td>'
     + '<td>'+esc(c.N_PROCESSO||'—')+'<div class="mini">'+esc(c.PRACA||'')+'</div></td>'
@@ -2472,17 +2598,46 @@ function telaExec(){
       + (c.DATA_RECEB ? ' '+dataBR(c.DATA_RECEB) : '')+'</span></td>'
     + '<td style="text-align:right;white-space:nowrap">'
     + (soLeitura() ? '' : '<button class="btn sm sec" onclick="editarDoDRE(\'receber\',\''+c.ID+'\')">Editar</button>')
-    + seloAutoria(c) + '</td></tr>').join('');
+    + seloAutoria(c) + '</td></tr>';
 
-  return cabec('EXEC', 'Acordos e recebimentos marcados como calculados pela EXEC',
-      '<button class="btn sec" onclick="exportarExec()">Baixar planilha</button>')
+  const cabAc = '<th>Data do acordo</th><th>Pasta / cliente</th><th>Processo / praça</th>'
+    + '<th>Categoria</th><th class="num">Valor total</th><th class="num">Sucumbência</th>'
+    + '<th class="num">Recebido</th><th class="num">A receber</th><th></th>';
+  const cabAv = '<th>Vencimento</th><th>Descrição / cliente</th><th>Processo / praça</th>'
+    + '<th>Categoria</th><th class="num">Valor</th><th>Situação</th><th></th>';
+
+  /* O botão deixa ver só o que já entrou, só o que falta, ou tudo. Vale também
+     para os cartões de cima e para a planilha: o que está na tela é o que sai. */
+  const sit = FILTROS.exSit || '';
+  const segs = [['','Tudo', d.recebidos.length + d.aReceber.length + d.avRecebidas.length + d.avAbertas.length],
+                ['ok','Só recebidos', d.recebidos.length + d.avRecebidas.length],
+                ['nao','Só a receber', d.aReceber.length + d.avAbertas.length]];
+  const mostra = k => !sit || sit === k;
+
+  return cabec('EXEC', 'Processos calculados pela EXEC, com o que já foi recebido separado do que ainda não',
+      '<button class="btn" onclick="exportarExec(1)">Baixar Recebidos</button>'
+    + '<button class="btn sec" onclick="exportarExec()">Baixar planilha</button>')
+    + '<div class="seg" role="group" aria-label="Filtrar por situação" style="margin-bottom:14px">'
+    + segs.map(([k,rot,qtd]) => '<button class="'+(sit===k?'on':'')+' k'+(k||'todos')+'" '
+        + 'onclick="setF(\'exSit\',\''+k+'\')">' + esc(rot) + '<span>'+qtd+'</span></button>').join('')
+    + '</div>'
+    /* Os números de cima são só do que já entrou. O que ainda não teve crédito
+       nenhum tem quadro e totais próprios, mais abaixo: misturar os dois dava
+       um "valor da EXEC" que contava dinheiro que talvez nunca entre. */
     + '<div class="kpis">'
-    + kpi('Acordos da EXEC', d.acordos.length, 'no período filtrado', 'd')
-    + kpi('Valor dos acordos', moeda(d.total), 'soma do valor total', 'p')
-    + kpi('Já recebido', moeda(d.recebido), 'parcelas creditadas', 'o')
-    + kpi('A receber', moeda(d.aberto), 'parcelas em aberto', 'a')
+    + (sit === 'nao'
+       ? kpi('Processos a receber', d.aReceber.length, 'sem nenhum crédito ainda', 'd')
+         + kpi('Valor dos acordos', moeda(d.totalPrev), 'só dos que faltam', 'p')
+         + kpi('A receber', moeda(rd(d.previsto + d.avulsoPrev)), 'nada entrou ainda', 'a')
+         + kpi('Sucumbência', moeda(d.sucPrev), 'prevista nestes', 'b')
+       : kpi('Processos recebidos', d.recebidos.length, 'com crédito conciliado', 'd')
+         + kpi('Valor dos acordos', moeda(d.total), 'só dos recebidos', 'p')
+         + kpi('Já recebido', moeda(rd(d.recebido + d.avulso)), 'creditado de fato', 'o')
+         + kpi('Falta destes', moeda(d.aberto), 'parcelas em aberto dos recebidos', 'a'))
     + '</div>'
     + '<div class="filtros">' + campoBusca('Pasta, cliente, processo, advogado…')
+    + sel('exMes','Mês', [['','Todos os meses']].concat(mesesComExec().map(m => [m, mesBR(m)])),
+        mesExecAtual(), 'mes', 'onchange="escolherMesExec(this.value)"')
     + inp('exDe','Período de', FILTROS.exDe||'', '', 'date', 'onchange="setF(\'exDe\',this.value)"')
     + inp('exAte','até', FILTROS.exAte||'', '', 'date', 'onchange="setF(\'exAte\',this.value)"')
     + sel('exCat','Categoria', [['','Todas']].concat(cats.map(c => [c,c])), FILTROS.exCat||'', '',
@@ -2494,40 +2649,65 @@ function telaExec(){
     + '</div>'
     + '<p class="mini" style="margin:-6px 0 12px">O período olha a <b>data do acordo</b> nos acordos e o '
     + '<b>vencimento</b> (ou a data do recebimento, se já recebido) nas contas a receber avulsas.</p>'
-    + '<div class="card"><h3>Acordos</h3><div class="tw"><table><thead><tr>'
-    + '<th>Data do acordo</th><th>Pasta / cliente</th><th>Processo / praça</th><th>Categoria</th>'
-    + '<th class="num">Valor total</th><th class="num">Sucumbência</th><th class="num">Recebido</th>'
-    + '<th class="num">A receber</th><th></th></tr></thead>'
-    + '<tbody>'+linhasAc+'</tbody>'
-    + rodapeTotal(d.acordos.length, 'Total dos acordos da EXEC', 4,
-        [d.total, d.suc, d.recebido, d.aberto], 1)
-    + '</table></div></div>'
-    + (d.avulsas.length
-       ? '<div class="card"><h3>Contas a receber avulsas</h3>'
-         + '<p class="mini">Recebimentos lançados fora de um acordo e marcados como calculados pela EXEC.</p>'
-         + '<div class="tw"><table><thead><tr>'
-         + '<th>Vencimento</th><th>Descrição / cliente</th><th>Processo / praça</th><th>Categoria</th>'
-         + '<th class="num">Valor</th><th>Situação</th><th></th></tr></thead>'
-         + '<tbody>'+linhasAv+'</tbody>'
-         + rodapeTotal(d.avulsas.length, 'Total avulso', 4, [d.avulso], 2)
+    + (mostra('ok') ? '<div class="card"><h3>Recebidos</h3>'
+    + '<p class="mini">Processos com pelo menos uma parcela já conciliada.</p>'
+    + '<div class="tw"><table><thead><tr>'+cabAc+'</tr></thead>'
+    + '<tbody>'+(d.recebidos.length ? d.recebidos.map(linhaAc).join('') : vazioAc('recebido no período'))+'</tbody>'
+    + rodapeTotal(d.recebidos.length, 'Total recebido', 4, [d.total, d.suc, d.recebido, d.aberto], 1)
+    + '</table></div></div>' : '')
+    + (mostra('ok') && d.avRecebidas.length
+       ? '<div class="card"><h3>Recebimentos avulsos já recebidos</h3>'
+         + '<p class="mini">Fora de um acordo, com o crédito já conciliado.</p>'
+         + '<div class="tw"><table><thead><tr>'+cabAv+'</tr></thead>'
+         + '<tbody>'+d.avRecebidas.map(linhaAv).join('')+'</tbody>'
+         + rodapeTotal(d.avRecebidas.length, 'Total avulso recebido', 4, [d.avulso], 2)
          + '</table></div></div>'
+       : '')
+    + (mostra('nao') && (d.aReceber.length || d.avAbertas.length)
+       ? '<div class="card" style="border-left:3px solid var(--brass)">'
+         + '<h3>Ainda não recebidos</h3>'
+         + '<p class="mini">Nada caiu na conta ainda — estes valores não entram nos números de cima.</p>'
+         + (d.aReceber.length
+            ? '<div class="tw"><table><thead><tr>'+cabAc+'</tr></thead>'
+              + '<tbody>'+d.aReceber.map(linhaAc).join('')+'</tbody>'
+              + rodapeTotal(d.aReceber.length, 'Total a receber', 4,
+                  [d.totalPrev, d.sucPrev, 0, d.previsto], 1)
+              + '</table></div>'
+            : '')
+         + (d.avAbertas.length
+            ? '<div class="tw" style="margin-top:10px"><table><thead><tr>'+cabAv+'</tr></thead>'
+              + '<tbody>'+d.avAbertas.map(linhaAv).join('')+'</tbody>'
+              + rodapeTotal(d.avAbertas.length, 'Total avulso a receber', 4, [d.avulsoPrev], 2)
+              + '</table></div>'
+            : '')
+         + '</div>'
        : '');
 }
-function exportarExec(){
+/* soRecebidos força a planilha só do que entrou, sem depender do botão de
+   situação que está na tela */
+function exportarExec(soRecebidos){
   const d = dadosExec();
-  const cab = ['Tipo','Data','Pasta','Cliente','Processo','Praça','Categoria','Subcategoria',
-               'Advogado','Valor total','Sucumbência','Recebido','A receber','Parcelas recebidas',
-               'Parcelas','Situação'];
-  const linhas = d.acordos.map(x => ['Acordo', dataBR(x.l.DATA_ACORDO) || dataBR(x.data),
+  const cab = ['Situação do processo','Tipo','Data','Pasta','Cliente','Processo','Praça','Categoria',
+               'Subcategoria','Advogado','Valor total','Sucumbência','Recebido','A receber',
+               'Parcelas recebidas','Parcelas','Situação'];
+  const linhaAc = (x, grupo) => [grupo, 'Acordo', dataBR(x.l.DATA_ACORDO) || dataBR(x.data),
       x.l.PASTA||'', x.l.CLIENTE||'', x.l.N_PROCESSO||'', x.l.PRACA||'', x.l.SUBCLASSE||'',
       x.l.SUBCATEGORIA||'', x.l.ADVOGADO||'', n(x.l.VALOR_TOTAL), n(x.l.SUCUMBENCIA),
-      x.recebido, x.aberto, x.recb.length, x.ps.length, x.l.STATUS||''])
-    .concat(d.avulsas.map(c => ['Conta a receber', dataBR(c.VENCIMENTO), c.PASTA||'', c.CLIENTE||'',
-      c.N_PROCESSO||'', c.PRACA||'', c.CATEGORIA||'', c.SUBCATEGORIA||'', '',
+      x.recebido, x.aberto, x.recb.length, x.ps.length, x.l.STATUS||''];
+  const linhaAv = (c, grupo) => [grupo, 'Conta a receber', dataBR(c.VENCIMENTO), c.PASTA||'',
+      c.CLIENTE||'', c.N_PROCESSO||'', c.PRACA||'', c.CATEGORIA||'', c.SUBCATEGORIA||'', '',
       n(c.VALOR), 0, c.STATUS === 'Recebido' ? n(c.VALOR) : 0,
-      c.STATUS === 'Recebido' ? 0 : n(c.VALOR), '', '', c.STATUS||'']));
+      c.STATUS === 'Recebido' ? 0 : n(c.VALOR), '', '', c.STATUS||''];
+  // a planilha sai na mesma ordem da tela: primeiro o recebido, depois o resto
+  const sit = soRecebidos ? 'ok' : (FILTROS.exSit || '');
+  const linhas = (sit === 'nao' ? [] : d.recebidos.map(x => linhaAc(x,'Recebido'))
+      .concat(d.avRecebidas.map(c => linhaAv(c,'Recebido'))))
+    .concat(sit === 'ok' ? [] : d.aReceber.map(x => linhaAc(x,'Ainda não recebido'))
+      .concat(d.avAbertas.map(c => linhaAv(c,'Ainda não recebido'))));
   if (!linhas.length) return toast('Nada para exportar com estes filtros.','erro');
-  baixarExcel('exec', cab, linhas, 'EXEC');
+  const mes = mesExecAtual();
+  baixarExcel('exec' + (soRecebidos ? '-recebidos' : '') + (mes ? '-' + mes : ''),
+    cab, linhas, 'EXEC');
 }
 
 /* ── Formulário de lançamento ── */
@@ -2914,6 +3094,8 @@ function pintarParcelas(){
 async function gravarLanc(id, opcoes){
   const op = opcoes || {};
   if (!val('lcCliente')) return toast('Informe o cliente.','erro');
+  const faltaLC = faltaSubcat(val('lcSub'), val('lcSubcat'));
+  if (faltaLC) return toast(faltaLC,'erro');
   const cpc = catParcelaValor(val('lcSub'));
   if (cpc){
     PARC_TMP = PARC_TMP.filter(p => p.ATIVA && rd(n(p.CLI) + n(p.ESC) + n(p.SUC)) > 0)
@@ -3784,8 +3966,14 @@ function telaConciliacao(){
   if (sub === 'semdados') return topo + relatorioSemDados();
   return topo + listaPendentes(pend);
 }
-function kpi(rot, val, sub, cls){
-  return '<div class="kpi '+(cls||'d')+'"><div class="rot">'+esc(rot)+'</div><div class="val">'+esc(String(val))+'</div><div class="sub">'+esc(sub||'')+'</div></div>';
+function kpi(rot, val, sub, cls, acao){
+  // acao = onclick: o cartão vira filtro clicável (comissões), com o visual de
+  // selecionado quando acao.sel é verdadeiro
+  const a2 = acao || {};
+  return '<div class="kpi '+(cls||'d')+(a2.on?' clicavel':'')+(a2.sel?' sel':'')+'"'
+    + (a2.on ? ' style="cursor:pointer" title="'+esc(a2.dica||'')+'" onclick="'+a2.on+'"' : '')
+    + '><div class="rot">'+esc(rot)+'</div><div class="val">'+esc(String(val))+'</div>'
+    + '<div class="sub">'+esc(sub||'')+'</div></div>';
 }
 function linhaMov(m, extra){
   return '<td>'+dataBR(m.DATA)+'</td><td>'+esc(m.IDENTIFICACAO||'—')
@@ -5740,21 +5928,37 @@ async function confirmarImport(){
 }
 
 /* ══════════════════ IMPORTAÇÃO DE CONTAS A PAGAR ══════════════════ */
-let IMPCP = [], IMPCP_NOVAS = {cats:[], favs:[]};
+let IMPCP = [], IMPCP_NOVAS = {cats:[], favs:[], centros:[], semSub:{}};
 const semAcento = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 
 function formImportarCP(){
-  IMPCP = []; IMPCP_NOVAS = {cats:[], favs:[]};
-  modal('Importar contas a pagar',
-    '<div class="campo"><label for="icpArq">Planilha (Excel ou CSV)</label>'
-    + '<input type="file" id="icpArq" accept=".xlsx,.xls,.csv,.txt" onchange="lerArquivoCP(this)"></div>'
-    + '<p class="mini">Colunas reconhecidas, em qualquer ordem: <b>vencimento</b>, <b>favorecido</b>, '
-    + '<b>categoria</b>, <b>valor</b> e <b>observações</b>. Uma coluna de descrição, se existir, também é lida. '
+  IMPCP = []; IMPCP_NOVAS = {cats:[], favs:[], centros:[], semSub:{}};
+  modal('Importar Excel — contas a pagar',
+    '<div class="solta" id="icpSolta" ondragover="arrastouCP(event,1)" ondragleave="arrastouCP(event,0)" '
+    + 'ondrop="soltouCP(event)" onclick="document.getElementById(\'icpArq\').click()">'
+    + '<b>Arraste a planilha aqui</b><span class="mini">ou clique para escolher o arquivo '
+    + '(.xlsx, .xls, .csv)</span></div>'
+    + '<input type="file" id="icpArq" accept=".xlsx,.xls,.csv,.txt" style="display:none" '
+    + 'onchange="lerArquivoCP(this)">'
+    + '<p class="mini">Colunas reconhecidas, <b>em qualquer ordem</b> e <b>nenhuma obrigatória</b>: '
+    + 'vencimento, nome (favorecido), descrição, categoria, centro de custo, valor e NF. '
     + 'A primeira linha deve ser o cabeçalho. Todas as linhas são importadas — nada é descartado por parecer '
     + 'repetido, então reimportar o mesmo arquivo lança as contas de novo.</p>'
     + '<div id="icpPrevia"></div>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
     + '<button class="btn" id="btnImpCP" disabled onclick="confirmarImportCP()">Importar contas</button>', 'larga');
+}
+/* arrastar e soltar a planilha na janela */
+function arrastouCP(ev, entrou){
+  ev.preventDefault();
+  const e = document.getElementById('icpSolta');
+  if (e && e.classList) e.classList[entrou ? 'add' : 'remove']('sobre');
+}
+function soltouCP(ev){
+  ev.preventDefault();
+  arrastouCP(ev, 0);
+  const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+  if (f) lerArquivoCP({files:[f]});
 }
 async function lerArquivoCP(inp){
   const f = inp.files[0]; if (!f) return;
@@ -5769,11 +5973,15 @@ async function lerArquivoCP(inp){
 }
 /* acha as colunas pelo cabeçalho, em qualquer ordem */
 function mapaColunasCP(rows){
+  /* "centro de custo" é procurado antes de "categoria" e de "conta": os dois
+     termos se parecem, e quem procurasse primeiro levava a coluna errada. */
   const alvos = [
     ['venc',  ['vencimento','vence','data de venc','data']],
     ['valor', ['valor','montante','r$','total']],
     ['fav',   ['favorecido','fornecedor','beneficiario','credor','pagar a','nome']],
+    ['cc',    ['centro de custo','centro custo','centrodecusto','centro','c custo','cc']],
     ['cat',   ['categoria','classificacao','classe','tipo','conta']],
+    ['nf',    ['nota fiscal','nota','nf','documento','doc']],
     ['desc',  ['descricao','historico','discriminacao']],
     ['obs',   ['observacao','observacoes','obs']]
   ];
@@ -5786,7 +5994,8 @@ function mapaColunasCP(rows){
         if (i >= 0){ mapa[chave] = i; usadas.add(i); return; }
       }
     });
-    if (mapa.valor !== undefined && (mapa.venc !== undefined || mapa.fav !== undefined))
+    // basta reconhecer uma coluna de verdade: nenhum campo é obrigatório
+    if (['venc','valor','fav','cat','desc','cc','nf'].some(k => mapa[k] !== undefined))
       return {mapa, inicio: r + 1};
   }
   return null;
@@ -5803,11 +6012,16 @@ function parseTabelaCP(rows){
     const valor = numeroPlanilha(pega(linha, 'valor'));
     const venc = isoDe(pega(linha, 'venc'));
     const fav = tit(pega(linha, 'fav'));
-    if (!valor && !fav) continue;
+    // só pula a linha inteiramente em branco: campo vazio é permitido
+    if (![venc, fav, pega(linha,'cat'), pega(linha,'desc'), pega(linha,'cc'), pega(linha,'nf')]
+          .some(x => String(x||'').trim()) && !valor) continue;
     const cat = tit(pega(linha, 'cat'));
     const desc = tit(pega(linha, 'desc'));
+    const cc = tit(pega(linha, 'cc'));
+    const nf = pega(linha, 'nf');
     out.push({ VENCIMENTO: venc, FAVORECIDO: fav, CATEGORIA: cat, VALOR: rd(valor),
-               DESCRICAO: desc || cat || 'Conta a pagar', OBS: pega(linha, 'obs') });
+               DESCRICAO: desc || cat || fav || 'Conta a pagar', OBS: pega(linha, 'obs'),
+               CENTRO_CUSTO: cc, NF: nf });
   }
   return out;
 }
@@ -5825,7 +6039,15 @@ function previaImportCP(linhas){
     if (l.FAVORECIDO && !favs.has(semAcento(l.FAVORECIDO))) novosFavs.add(l.FAVORECIDO);
     IMPCP.push(l);
   });
-  IMPCP_NOVAS = {cats:[...novasCats], favs:[...novosFavs]};
+  // categorias que exigem subcategoria: a planilha não traz esse campo, então
+  // essas linhas entram sem ela e precisam ser completadas depois
+  const novosCentros = new Set();
+  linhas.forEach(l => { if (l.CENTRO_CUSTO && !ehCentroConhecido(l.CENTRO_CUSTO))
+    novosCentros.add(tit(l.CENTRO_CUSTO)); });
+  const semSub = {};
+  linhas.forEach(l => { if (l.CATEGORIA && subcatsDe(l.CATEGORIA).length)
+    semSub[l.CATEGORIA] = (semSub[l.CATEGORIA] || 0) + 1; });
+  IMPCP_NOVAS = {cats:[...novasCats], favs:[...novosFavs], centros:[...novosCentros], semSub};
 
   const semVenc = IMPCP.filter(l => !l.VENCIMENTO).length;
   const total = IMPCP.reduce((s,l) => s + n(l.VALOR), 0);
@@ -5833,11 +6055,22 @@ function previaImportCP(linhas){
     '<div class="kpis" style="margin:14px 0 10px">'
     + '<div class="kpi d"><div class="rot">Contas a importar</div><div class="val">'+IMPCP.length+'</div></div>'
     + '<div class="kpi p"><div class="rot">Soma</div><div class="val" style="font-size:17px">'+moeda(total)+'</div></div></div>'
-    + (IMPCP_NOVAS.cats.length && !ehMaster()
-        ? '<div class="erro">A planilha traz ' + IMPCP_NOVAS.cats.length + ' categoria(s) que não existem '
-          + 'no sistema (' + esc(IMPCP_NOVAS.cats.join(', ')) + '). Só o usuário master cria categoria, '
-          + 'então a importação fica parada: corrija o nome na planilha para uma categoria já cadastrada, '
-          + 'ou peça ao master para criá-la.</div>'
+    + ((IMPCP_NOVAS.cats.length || IMPCP_NOVAS.centros.length) && !ehMaster()
+        ? '<div class="erro">A planilha traz '
+          + [IMPCP_NOVAS.cats.length ? IMPCP_NOVAS.cats.length + ' categoria(s) (' + esc(IMPCP_NOVAS.cats.join(', ')) + ')' : '',
+             IMPCP_NOVAS.centros.length ? IMPCP_NOVAS.centros.length + ' centro(s) de custo (' + esc(IMPCP_NOVAS.centros.join(', ')) + ')' : '']
+            .filter(Boolean).join(' e ')
+          + ' que não existem no sistema. Só o usuário master cria esses cadastros, '
+          + 'então a importação fica parada: corrija os nomes na planilha para os que já existem, '
+          + 'ou peça ao master para criá-los.</div>'
+        : '')
+    + (Object.keys(IMPCP_NOVAS.semSub||{}).length
+        ? '<p class="mini" style="color:var(--neg)">'
+          + Object.keys(IMPCP_NOVAS.semSub).reduce((t2,k) => t2 + IMPCP_NOVAS.semSub[k], 0)
+          + ' linha(s) vão entrar sem subcategoria, em categorias que exigem uma ('
+          + esc(Object.keys(IMPCP_NOVAS.semSub).join(', ')) + '). '
+          + 'A planilha não tem essa coluna — depois dá para preencher de uma vez no DRE, '
+          + 'clicando na categoria e usando "Editar selecionados".</p>'
         : '')
     + (IMPCP_NOVAS.cats.length || IMPCP_NOVAS.favs.length
         ? '<p class="mini">Serão criados junto: '
@@ -5860,15 +6093,18 @@ async function confirmarImportCP(){
   if (!IMPCP.length) return;
   // importar criando categoria nova é a porta dos fundos do cadastro
   if (IMPCP_NOVAS.cats.length && bloqueiaNaoMaster('categorias')) return;
+  if (IMPCP_NOVAS.centros.length && bloqueiaNaoMaster('centros de custo')) return;
   carregandoOn('Importando '+IMPCP.length+' contas…');
   try{
     const lote = [];
     IMPCP_NOVAS.cats.forEach(nome => lote.push({aba:'SUBCLASSES', registro:{ID:uid('sc'), NOME:nome, TIPO:'Débito', RATEIO:''}}));
     IMPCP_NOVAS.favs.forEach(nome => lote.push({aba:'FAVORECIDOS', registro:{ID:uid('fv'), NOME:nome, DOC:'', CATEGORIA:'', ATIVO:'SIM'}}));
+    IMPCP_NOVAS.centros.forEach(nome => lote.push({aba:'CENTROS_CUSTO', registro:{ID:uid('cc'), NOME:nome, ATIVO:'SIM'}}));
     IMPCP.forEach(l => lote.push({aba:'CONTAS_PAGAR', registro:{
       ID:uid('cp'), DESCRICAO:l.DESCRICAO, FAVORECIDO:l.FAVORECIDO, CATEGORIA:l.CATEGORIA,
       VENCIMENTO:proximoDiaUtil(l.VENCIMENTO || hoje()), VALOR:l.VALOR, STATUS:'Em aberto', DATA_PGTO:'',
-      ORIGEM:'Importada de planilha', PARCELA_ID:'', ANEXO_URL:'', OBS:l.OBS }}));
+      ORIGEM:'Importada de planilha', PARCELA_ID:'', ANEXO_URL:'', OBS:l.OBS,
+      CENTRO_CUSTO:l.CENTRO_CUSTO || '', NF:l.NF || '' }}));
     for (let i=0;i<lote.length;i+=500){
       carregandoOn('Importando… ' + Math.min(i+500, lote.length) + ' de ' + lote.length);
       await salvarLote(lote.slice(i, i+500));
@@ -6549,6 +6785,8 @@ function sincronizaCR(origem){
 
 async function gravarCR(id){
   if (!val('crDesc') || !n(val('crValor'))) return toast('Informe descrição e valor.','erro');
+  const faltaCR = faltaSubcat(val('crCat'), val('crSubcat'));
+  if (faltaCR) return toast(faltaCR,'erro');
   const atual = (DB.CONTAS_RECEBER||[]).find(x => x.ID === id) || {};
   const total = rd(n(val('crValor')));
   const tar = val('crTarifaOn') ? rd(n(val('crTarifaV'))) : 0;
@@ -6782,6 +7020,8 @@ let RECEBIDA_ID = '';
 async function gravarRecebida(id, total){
   RECEBIDA_ID = id;
   const c = (DB.CONTAS_RECEBER||[]).find(x => x.ID === id); if (!c) return;
+  const faltaRE = faltaSubcat(val('reCat'), val('reSubcat'));
+  if (faltaRE) return toast(faltaRE,'erro');
   const tar = val('reTarifaOn') ? rd(n(val('reTarifaV'))) : 0;
   const escB = rd(n(val('reEsc'))), cliB = rd(n(val('reCli')));
   if (Math.abs(rd(escB + cliB) - rd(total)) > 0.01)
@@ -6937,6 +7177,56 @@ const nomeAnexo = (a, i) => {
   return p.length > 1 ? p[0] : ('Arquivo ' + (i+1));
 };
 const urlAnexo = a => { const p = String(a).split('::'); return p.length > 1 ? p.slice(1).join('::') : String(a); };
+/* O que fica gravado é a URL de conteúdo do Drive (uc?id=...), e o navegador
+   baixa o arquivo ao abrir. Para só olhar, o mesmo arquivo tem endereço de
+   visualização: /file/d/ID/preview dentro de um quadro, /view numa aba do
+   Drive. Anexo que não é do Drive não tem como ser embutido: abre em outra aba. */
+function idDrive(url){
+  const u = String(url||'');
+  const m = u.match(/\/file\/d\/([-\w]{10,})/) || u.match(/[?&]id=([-\w]{10,})/)
+         || u.match(/\/d\/([-\w]{10,})/);
+  return m ? m[1] : '';
+}
+const urlVerAnexo = a => { const id = idDrive(urlAnexo(a));
+  return id ? 'https://drive.google.com/file/d/'+id+'/preview' : ''; };
+const urlAbaAnexo = a => { const id = idDrive(urlAnexo(a));
+  return id ? 'https://drive.google.com/file/d/'+id+'/view' : urlAnexo(a); };
+/* acha o anexo pelo ID do registro, seja de conta a pagar, a receber ou acordo */
+function acharAnexo(id, indice){
+  const i = Number(indice);
+  const abas = ['CONTAS_PAGAR','CONTAS_RECEBER','LANCAMENTOS'];
+  for (let k = 0; k < abas.length; k++){
+    const r = (DB[abas[k]]||[]).find(x => x.ID === id);
+    if (!r) continue;
+    const lista = anexosDe(r);
+    if (i >= 0 && i < lista.length) return {aba:abas[k], reg:r, lista, a:lista[i], i};
+  }
+  return null;
+}
+/* Abre o anexo numa janela do sistema, sem baixar nada. */
+function verAnexo(id, indice){
+  const alvo = acharAnexo(id, indice);
+  if (!alvo) return toast('Anexo não encontrado.','erro');
+  const nome = nomeAnexo(alvo.a, alvo.i), ver = urlVerAnexo(alvo.a);
+  const troca = alvo.lista.length > 1
+    ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'
+      + alvo.lista.map((x,j) => '<button class="btn sm '+(j === alvo.i ? '' : 'sec')+'" '
+          + 'onclick="verAnexo(\''+esc(id)+'\','+j+')">'+esc(nomeAnexo(x,j))+'</button>').join('')
+      + '</div>'
+    : '';
+  modal('Anexo — ' + nome,
+    troca + (ver
+      ? '<iframe src="'+esc(ver)+'" style="width:100%;height:68vh;border:1px solid var(--line);'
+        + 'border-radius:8px;background:var(--line2)" allow="autoplay"></iframe>'
+        + '<p class="mini" style="margin-top:8px">Só visualização — nada é baixado. '
+        + 'Se o quadro ficar em branco, use "Abrir em outra aba".</p>'
+      : '<p class="mini">Este anexo não está no Google Drive, então não dá para mostrar aqui dentro. '
+        + 'Use o botão para abri-lo em outra aba.</p>'),
+    '<button class="btn sec" onclick="fecharModal()">Fechar</button>'
+    + '<a class="btn sec" href="'+esc(urlAbaAnexo(alvo.a))+'" target="_blank" rel="noopener">Abrir em outra aba</a>'
+    + '<a class="btn sec" href="'+esc(urlAnexo(alvo.a))+'" target="_blank" rel="noopener" download>Baixar</a>',
+    'larga');
+}
 
 /* ── Anexos: o mesmo mecanismo para conta a pagar, conta a receber e lançamento ──
    Era preso a contas a pagar. O campo ANEXO_URL, a lista e a remoção são iguais
@@ -6968,19 +7258,25 @@ function listaAnexosHTML(c, aba){
   return '<div style="margin-top:6px;display:flex;flex-direction:column;gap:4px">'
     + lista.map((a,i) => '<div style="display:flex;align-items:center;gap:8px;font-size:12.5px">'
       + '<span>📎</span>'
-      + '<a href="'+esc(urlAnexo(a))+'" target="_blank" rel="noopener" style="flex:1">'+esc(nomeAnexo(a,i))+'</a>'
+      /* o nome abre a visualização; baixar virou botão separado, porque antes
+         qualquer clique no anexo já jogava o arquivo no computador */
+      + '<a href="#" onclick="verAnexo(\''+(c.ID||'')+'\','+i+');return false" style="flex:1">'
+        + esc(nomeAnexo(a,i)) + '</a>'
+      + '<button class="btn sm sec" onclick="verAnexo(\''+(c.ID||'')+'\','+i+')">Ver</button>'
+      + '<a class="btn sm sec" href="'+esc(urlAnexo(a))+'" target="_blank" rel="noopener" download>Baixar</a>'
       + '<button class="btn sm sec" onclick="removerAnexo(\''+ab+'\',\''+(c.ID||'')+'\','+i+')">Remover</button>'
       + '</div>').join('')
     + '</div>'
-    + '<p class="mini" style="margin-top:5px">'+lista.length+' anexo(s). Escolher novos arquivos acrescenta — não substitui.</p>';
+    + '<p class="mini" style="margin-top:5px">'+lista.length+' anexo(s). "Ver" abre aqui dentro, sem baixar. '
+    + 'Escolher novos arquivos acrescenta — não substitui.</p>';
 }
 /* o clipe na linha da lista: abre o primeiro anexo e conta quantos há */
 function clipeAnexos(reg){
   const lista = anexosDe(reg);
   if (!lista.length) return '';
-  return ' <a href="'+esc(urlAnexo(lista[0]))+'" target="_blank" rel="noopener" title="'
-    + esc(lista.length > 1 ? lista.length + ' anexos — abre o primeiro: ' + nomeAnexo(lista[0],0)
-                           : 'Abrir ' + nomeAnexo(lista[0],0)) + '">📎'
+  return ' <a href="#" onclick="verAnexo(\''+(reg.ID||'')+'\',0);return false" title="'
+    + esc(lista.length > 1 ? lista.length + ' anexos — mostra o primeiro: ' + nomeAnexo(lista[0],0)
+                           : 'Ver ' + nomeAnexo(lista[0],0)) + '">📎'
     + (lista.length > 1 ? '<sup>'+lista.length+'</sup>' : '') + '</a>';
 }
 /* o campo de anexos, igual nos três formulários */
@@ -7046,6 +7342,147 @@ async function alternarSemDados(id){
   }catch(e){}
 }
 /* lista dos repasses marcados, com os atrasados em destaque */
+/* ══ Conferência dos repasses ══════════════════════════════════════════
+   A pergunta que o sistema não respondia: "recebi a parcela, cadê o repasse ao
+   cliente?". Ele pode estar em contas a pagar, já ter sido pago, estar
+   escondido porque a pasta foi suspensa (execução, homologação ou guia) — ou
+   simplesmente não existir, se o recebimento entrou por um caminho que não
+   criou a conta, ou se ela foi apagada depois. A conferência mostra os quatro
+   casos, com o motivo em cada linha, e recria o que falta. */
+function itensRepasse(){
+  const itens = [];
+  (DB.PARCELAS||[]).filter(p => p.STATUS === 'Recebida' && n(p.VALOR_CLIENTE) > 0).forEach(p => {
+    const l = lancDe(p.LANC_ID) || {};
+    itens.push({tipo:'parcela', ref:p, lanc:l, pasta:l.PASTA||'', cliente:l.CLIENTE||'',
+      descr:(p.TIPO||'Parcela') + (n(p.NUM) > 0 ? ' ' + p.NUM : ''),
+      data:p.DATA_CREDITO||'', valor:rd(n(p.VALOR_CLIENTE)), cp:repasseDe(p)});
+  });
+  (DB.CONTAS_RECEBER||[]).filter(c => c.STATUS === 'Recebido' && n(c.VALOR_CLIENTE) > 0).forEach(c => {
+    itens.push({tipo:'receber', ref:c, lanc:{}, pasta:c.PASTA||'', cliente:c.CLIENTE||'',
+      descr:c.DESCRICAO||'Recebimento', data:c.DATA_RECEB||'',
+      valor:rd(n(c.VALOR_CLIENTE)), cp:repasseDe(c)});
+  });
+  itens.forEach(i => {
+    const cp = i.cp;
+    if (!cp){ i.estado = 'falta'; i.motivo = 'sem repasse no sistema'; }
+    else if (String(cp.STATUS||'') === 'Pago'){
+      i.estado = 'pago'; i.motivo = 'pago em ' + dataBR(cp.DATA_PGTO || cp.VENCIMENTO);
+    } else if (cpEmExecucao(cp)){ i.estado = 'oculto'; i.motivo = 'pasta em execução'; }
+    else if (cpAguardando(cp)){ i.estado = 'oculto'; i.motivo = 'pasta aguardando homologação'; }
+    else if (cpAguardandoGuia(cp)){ i.estado = 'oculto'; i.motivo = 'pasta aguardando guia'; }
+    else if (semDadosCP(cp)){ i.estado = 'aberto'; i.motivo = 'em contas a pagar · sem dados bancários'; }
+    else { i.estado = 'aberto'; i.motivo = 'em contas a pagar'; }
+  });
+  return itens.sort((a2,b2) => String(b2.data).localeCompare(String(a2.data)));
+}
+/* os repasses que não existem e precisam ser recriados */
+function planoRepassesFaltando(){
+  return itensRepasse().filter(i => i.estado === 'falta').map(i => {
+    const venc = i.data || hoje();
+    return {item:i, registro: {ID:uid('cp'),
+      DESCRICAO:'Repasse ao cliente — pasta ' + (i.pasta || '—')
+        + (i.tipo === 'parcela' ? ' · ' + i.descr : ''),
+      FAVORECIDO:i.cliente || '', CATEGORIA:'Repasse a cliente', VENCIMENTO:venc,
+      VALOR:i.valor, STATUS:'Em aberto',
+      ORIGEM:i.tipo === 'parcela' ? 'Repasse de parcela' : 'Repasse de recebimento',
+      PARCELA_ID:i.ref.ID,
+      OBS:'Repasse recriado pela conferência em ' + dataBR(hoje())
+        + ' · recebimento de ' + dataBR(i.data) + ' com ' + moeda(i.valor) + ' do cliente'}};
+  });
+}
+async function criarRepassesFaltando(){
+  if (bloqueiaConsulta()) return;
+  const plano = planoRepassesFaltando();
+  if (!plano.length) return toast('Nenhum repasse faltando.','ok');
+  if (!confirm('Criar ' + plano.length + ' repasse(s) em contas a pagar, somando '
+      + moeda(rd(plano.reduce((sm,x) => sm + n(x.registro.VALOR), 0))) + '?'
+      + '\n\nEles entram em aberto, com o vencimento na data do recebimento.')) return;
+  const lote = [];
+  plano.forEach(x => {
+    lote.push({aba:'CONTAS_PAGAR', registro:x.registro});
+    // a parcela passa a apontar para o repasse, como nas conciliações normais
+    const aba = x.item.tipo === 'parcela' ? 'PARCELAS' : 'CONTAS_RECEBER';
+    lote.push({aba, registro: Object.assign({}, x.item.ref, {CP_ID:x.registro.ID})});
+  });
+  lote.forEach(it => {
+    const L = DB[it.aba] || (DB[it.aba] = []);
+    const j = L.findIndex(y => y.ID === it.registro.ID);
+    if (j >= 0) L[j] = it.registro; else L.push(it.registro);
+  });
+  invalidarIdx();
+  toast(plano.length + ' repasse(s) criado(s) em contas a pagar.','ok');
+  painelRepasses(); render();
+  try{ await salvarLote(lote); }
+  catch(e){ toast(e.message,'erro'); await carregar(); }
+}
+/* quantos repasses de recebimentos não estão em contas a pagar nem foram pagos */
+function repassesForaDaLista(){
+  return itensRepasse().filter(i => i.estado === 'falta' || i.estado === 'oculto').length;
+}
+function painelRepasses(){
+  const t = String(FILTROS.rpBusca||'').trim();
+  const todos = itensRepasse();
+  // busca sem acento: "lucia" tem de achar "Lúcia"
+  const alvo = semAcento(t);
+  const L = !t ? todos : todos.filter(i =>
+    semAcento([i.pasta, i.cliente, i.descr, i.motivo, nMoeda(i.valor)].join(' ')).indexOf(alvo) > -1);
+  const soma = arr => rd(arr.reduce((sm,i) => sm + i.valor, 0));
+  const doEstado = e => L.filter(i => i.estado === e);
+  const falta = doEstado('falta'), oculto = doEstado('oculto'),
+        aberto = doEstado('aberto'), pago = doEstado('pago');
+  const tag = i => '<span class="tag '
+    + (i.estado === 'falta' ? 't-neg' : i.estado === 'oculto' ? 't-pend'
+       : i.estado === 'pago' ? 't-ok' : 't-neutro') + '">' + esc(i.motivo) + '</span>';
+  const linha = i => '<tr'+(i.estado === 'falta' ? ' class="grifo"' : '')+'>'
+    + '<td>'+dataBR(i.data)+'</td>'
+    + '<td>'+pastaCliente(i.pasta, i.cliente)+'</td>'
+    + '<td>'+esc(i.descr)+'</td>'
+    + '<td class="num">'+nMoeda(i.valor)+'</td>'
+    + '<td>'+tag(i)+'</td>'
+    + '<td style="text-align:right;white-space:nowrap">'
+    + (i.cp ? '<button class="btn sm sec" onclick="fecharModal();formCP(\''+i.cp.ID+'\')">Abrir conta</button>' : '')
+    + (i.estado === 'oculto' && i.lanc.ID
+       ? ' <button class="btn sm sec" onclick="fecharModal();formLanc(\''+i.lanc.ID+'\')">Ver pasta</button>' : '')
+    + '</td></tr>';
+  const bloco = (titulo, arr, nota) => arr.length
+    ? '<h3 style="font-size:13px;padding:14px 0 6px;border:0">'+esc(titulo)+' — '
+      + arr.length + ' · ' + moeda(soma(arr)) + '</h3>'
+      + (nota ? '<p class="mini" style="margin:0 0 6px">'+nota+'</p>' : '')
+      + '<div class="tw"><table class="densa"><thead><tr><th>Recebido em</th><th>Pasta / cliente</th>'
+      + '<th>Origem</th><th class="num">Valor do cliente</th><th>Onde está</th><th></th></tr></thead><tbody>'
+      + arr.map(linha).join('') + '</tbody></table></div>'
+    : '';
+  const corpo = '<p class="mini" style="margin:0 0 10px">Todo recebimento com parte do cliente aparece aqui, '
+    + 'com o lugar exato do repasse. Repasse de pasta suspensa fica fora de contas a pagar até a pasta voltar.</p>'
+    + '<div class="filtros"><div class="campo busca"><label for="rpBusca">Buscar</label>'
+    + '<input id="rpBusca" value="'+esc(t)+'" placeholder="Pasta, cliente, valor…" '
+    + 'oninput="FILTROS.rpBusca=this.value;clearTimeout(window._rp);window._rp=setTimeout(()=>{painelRepasses();'
+    + 'const e=document.getElementById(\'rpBusca\');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}},300)">'
+    + '</div><div class="campo limpar"><label>&nbsp;</label>'
+    + '<button class="btn sec" onclick="FILTROS.rpBusca=\'\';painelRepasses()">Limpar</button></div></div>'
+    + (L.length
+       ? '<div class="kpis" style="margin-bottom:6px">'
+         + kpi('Sem repasse', moeda(soma(falta)), falta.length + ' recebimento(s)', falta.length ? 'n' : '')
+         + kpi('Fora da lista', moeda(soma(oculto)), oculto.length + ' · pasta suspensa', oculto.length ? 'a' : '')
+         + kpi('Em contas a pagar', moeda(soma(aberto)), aberto.length + ' em aberto', 'b')
+         + kpi('Já pagos', moeda(soma(pago)), pago.length + ' repasse(s)', 'o')
+         + '</div>'
+         + bloco('Sem repasse no sistema', falta,
+             'O recebimento tem parte do cliente, mas não existe conta a pagar. '
+             + 'O botão abaixo cria as que faltam, em aberto.')
+         + bloco('Fora de contas a pagar', oculto,
+             'A pasta está suspensa: o repasse volta à lista quando ela sair de execução, '
+             + 'homologação ou guia.')
+         + bloco('Em contas a pagar', aberto, '')
+         + bloco('Já pagos', pago, '')
+       : vazio(t ? 'Nada encontrado' : 'Nenhum recebimento com parte do cliente',
+               t ? 'Tente outra busca.' : 'Concilie um crédito de acordo para o repasse nascer aqui.'));
+  modal('Conferência dos repasses', corpo,
+    '<button class="btn sec" onclick="fecharModal()">Fechar</button>'
+    + (falta.length && !soLeitura()
+       ? '<button class="btn" onclick="criarRepassesFaltando()">Criar '+falta.length+' repasse(s) que falta(m)</button>'
+       : ''), 'larga');
+}
 function painelSemDados(){
   const L = contasSemDados()
     .sort((a,b) => String(a.VENCIMENTO).localeCompare(String(b.VENCIMENTO)));
@@ -7109,11 +7546,16 @@ function telaPagar(){
 
   return cabec('Contas a pagar', 'Apenas contas em aberto. ✕ = a parcela do cliente ainda não caiu; ✓ = já recebemos e o repasse pode ser pago. Ao conciliar o débito, a conta vai para Contas pagas.',
       '<button class="btn" onclick="formCP()">Lançar nova conta</button>'
-    + '<button class="btn sec" onclick="formImportarCP()">Importar planilha</button>'
+    + '<button class="btn sec" onclick="formImportarCP()">Importar Excel</button>'
     + '<button class="btn sec" onclick="painelSemDados()">Sem dados bancários'
       + (contasSemDados().filter(atrasadaCP).length
           ? ' (' + contasSemDados().filter(atrasadaCP).length + ')' : '')
       + '</button>'
+    /* responde "recebi a parcela, cadê o repasse?" sem precisar procurar pasta
+       por pasta: some daqui quando a pasta está suspensa, e some de vez se a
+       conta nunca foi criada */
+    + '<button class="btn sec" onclick="painelRepasses()">Conferir repasses'
+      + (repassesForaDaLista() ? ' (' + repassesForaDaLista() + ')' : '') + '</button>'
     + '<button class="btn sec" onclick="irPara(\'conciliacao\',\'execucao\')">Acordos em execução'
       + (lancsEmExecucao().length ? ' (' + lancsEmExecucao().length + ')' : '') + '</button>'
     + '<button class="btn sec" onclick="exportarCSV(\'contas-a-pagar\')">Exportar CSV</button>')
@@ -7171,6 +7613,13 @@ function formCP(id){
     + sel('cpCat','Categoria (débito)', opcoesCategorias('D', c.CATEGORIA, '— selecione —'), c.CATEGORIA, '',
         'onchange="this.dataset.tocado=1;mudouCategoriaCP()"')
     + '<div class="campo" id="boxSubcatCP" style="padding:0;margin:0"></div>'
+    /* centro de custo e NF vêm da planilha de contas a pagar e também podem ser
+       preenchidos à mão; o centro sai do cadastro, a NF é texto livre */
+    + sel('cpCentro','Centro de custo',
+        [['','— nenhum —']].concat(centrosCusto().concat(
+          c.CENTRO_CUSTO && !ehCentroConhecido(c.CENTRO_CUSTO) ? [c.CENTRO_CUSTO] : []).map(x => [x,x])),
+        c.CENTRO_CUSTO || '')
+    + inp('cpNF','Nota fiscal', c.NF || '', '', 'text', 'placeholder="número da NF"')
     + '<div class="campo" id="boxPastaCP" style="padding:0;margin:0"></div>'
     + inp('cpVenc','Vencimento', c.VENCIMENTO || hoje(), '', 'date', 'onchange="avisoDiaUtil(this.value)"')
     + (paga
@@ -7296,9 +7745,12 @@ async function gravarCP(id){
   const atual = (DB.CONTAS_PAGAR||[]).find(x => x.ID === id) || {};
   const paga = atual.STATUS === 'Pago';
   if (!recorrente && !paga && !n(val('cpValor'))) return toast('Informe o valor.','erro');
+  const faltaCP = faltaSubcat(val('cpCat'), val('cpSubcat'));
+  if (faltaCP) return toast(faltaCP,'erro');
   const comum = { DESCRICAO:tit(val('cpDesc')), FAVORECIDO:tit(val('cpFav')), CATEGORIA:val('cpCat'),
                   SUBCATEGORIA:val('cpSubcat'), PASTA: tit(val('cpPasta')),
                   SEM_DADOS: val('cpSemDados') ? 'SIM' : '', OBS:val('cpObs'),
+                  CENTRO_CUSTO: val('cpCentro'), NF: val('cpNF'),
                   LINHA_DIGITAVEL: String(val('cpLinha')||'').replace(/\D/g,'') };
 
   const fav = garantirFavorecido(tit(val('cpFav')), val('cpCat'));
@@ -7435,9 +7887,21 @@ function dadosComissoes(){
     .filter(r => casa(r, ['cliente','pasta','sub'], t))
     .sort((a,b) => String(b.data).localeCompare(String(a.data)));
 
+  /* Clicar no cartão de um comissionado deixa na tela só os recebimentos dele,
+     para conferir um por um. Os cartões continuam somando o período inteiro —
+     calculados antes deste corte —, senão o clique zeraria os outros e não
+     daria para pular de um para o outro. */
+  const todos = recs;
+  const fCom = FILTROS.fCom || '';
+  const comSel = fCom ? coms.find(c => c.ID === fCom) : null;
+  if (comSel) recs = recs.filter(r => r.itens.some(x => x.COMISSIONADO_ID === comSel.ID));
+  // com um comissionado escolhido, só a coluna dele fica na tabela
+  const colunas = comSel ? [comSel] : coms;
+
   const filtros = [];
   if (mes) filtros.push(mesBR(mes));
   if (t) filtros.push('busca "' + t + '"');
+  if (comSel) filtros.push(comSel.NOME);
 
   // na planilha, valor numérico quando há comissão; o motivo por extenso quando não há
   const celula = (r, c) => {
@@ -7452,24 +7916,28 @@ function dadosComissoes(){
   }).filter(Boolean).join(' · ');
 
   return {
-    recs, coms, mes, filtros:filtros.join(' · '),
+    recs, coms, colunas, comSel, todos, mes, filtros:filtros.join(' · '),
     cab: ['Crédito','Pasta','Cliente','Categoria','Caiu na conta','Para o escritório','Base padrão']
-         .concat(coms.map(c => c.NOME)).concat(['Total das comissões','Situação']),
+         .concat(colunas.map(c => c.NOME)).concat(['Total das comissões','Situação']),
     linhas: recs.map(r => [dataBR(r.data), r.pasta, r.cliente, r.sub,
         rd(n(r.caiu)), rd(n(r.esc)), rd(n(r.base))]
-      .concat(coms.map(c => celula(r, c)))
+      .concat(colunas.map(c => celula(r, c)))
       .concat([rd(r.itens.reduce((t2,x) => t2 + n(x.VALOR), 0)), situacao(r)])),
     totais: {
       caiu: rd(recs.reduce((t2,r) => t2 + n(r.caiu), 0)),
       esc: rd(recs.reduce((t2,r) => t2 + n(r.esc), 0)),
       base: rd(recs.reduce((t2,r) => t2 + n(r.base), 0)),
-      porCom: coms.map(c => rd(recs.reduce((t2,r) =>
+      // os cartões somam o período inteiro, mesmo com um comissionado escolhido
+      porCom: coms.map(c => rd(todos.reduce((t2,r) =>
         t2 + n((r.itens.find(x => x.COMISSIONADO_ID === c.ID)||{}).VALOR), 0))),
       /* quantos recebimentos geraram comissão para cada um. O "em aberto" saiu:
          a comissão é paga na folha, fora do sistema, então nada aqui vira
          "pago" e o valor em aberto era sempre o total — número sem uso. */
-      porComQtd: coms.map(c => recs.filter(r =>
-        r.itens.some(x => x.COMISSIONADO_ID === c.ID)).length)
+      porComQtd: coms.map(c => todos.filter(r =>
+        r.itens.some(x => x.COMISSIONADO_ID === c.ID)).length),
+      // e o rodapé da tabela soma o que está à vista
+      porColuna: colunas.map(c => rd(recs.reduce((t2,r) =>
+        t2 + n((r.itens.find(x => x.COMISSIONADO_ID === c.ID)||{}).VALOR), 0)))
     }
   };
 }
@@ -7501,6 +7969,11 @@ function imprimirComissoes(){
     + (d.filtros ? ' · ' + d.filtros : ' · todo o período'), corpo);
 }
 
+/* clicar de novo no mesmo cartão tira o filtro */
+function filtrarComissionado(id){
+  FILTROS.fCom = FILTROS.fCom === id ? '' : id;
+  render();
+}
 function telaComissoes(){
   const mes = FILTROS.fMesC || '', t = FILTROS.busca;
   const dc = dadosComissoes();
@@ -7510,13 +7983,13 @@ function telaComissoes(){
 
   const cabecalho = '<tr><th>Crédito</th><th>Pasta / cliente</th><th>Categoria</th>'
     + '<th class="num">Caiu na conta</th><th class="num">Para o escritório</th><th class="num">Base padrão</th>'
-    + coms.map(c => '<th class="num">'+esc(c.NOME)+'</th>').join('') + '</tr>';
+    + dc.colunas.map(c => '<th class="num">'+esc(c.NOME)+'</th>').join('') + '</tr>';
 
   const linhas = recs.length ? recs.map(r =>
     '<tr><td>'+dataBR(r.data)+'</td><td>'+pastaCliente(r.pasta, r.cliente)+'</td>'
     + '<td>'+esc(r.sub)+'</td><td class="num">'+nMoeda(r.caiu)+'</td><td class="num">'+nMoeda(r.esc)+'</td>'
     + '<td class="num">'+nMoeda(r.base)+'</td>'
-    + coms.map(c => { const it = r.itens.find(x => x.COMISSIONADO_ID === c.ID);
+    + dc.colunas.map(c => { const it = r.itens.find(x => x.COMISSIONADO_ID === c.ID);
         if (it) return '<td class="num">' + nMoeda(it.VALOR) + '<div class="mini">' + nMoeda(it.PCT) + '% de '
           + moeda(it.BASE) + '</div></td>';
         const m2 = motivoSemComissao(r, c.ID);
@@ -7524,13 +7997,13 @@ function telaComissoes(){
           ? '<span class="tag t-pend" title="'+esc(m2.ajuda)+'">'+esc(m2.curto)+'</span>'
           : '<span class="mini">—</span>') + '</td>'; }).join('')
     + '</tr>').join('')
-    : '<tr><td colspan="'+(6+coms.length)+'">'+vazioComissoes(mes)+'</td></tr>';
+    : '<tr><td colspan="'+(6+dc.colunas.length)+'">'+vazioComissoes(mes)+'</td></tr>';
 
   const rodape = recs.length ? '<tfoot><tr><th colspan="3" style="text-align:right">Totais</th>'
     + '<th class="num">'+nMoeda(recs.reduce((s,r)=>s+r.caiu,0))+'</th>'
     + '<th class="num">'+nMoeda(recs.reduce((s,r)=>s+r.esc,0))+'</th>'
     + '<th class="num">'+nMoeda(recs.reduce((s,r)=>s+r.base,0))+'</th>'
-    + coms.map(c => '<th class="num">'+nMoeda(recs.reduce((s,r)=>s+n((r.itens.find(x=>x.COMISSIONADO_ID===c.ID)||{}).VALOR),0))+'</th>').join('')
+    + dc.totais.porColuna.map(v => '<th class="num">'+nMoeda(v)+'</th>').join('')
     + '</tr></tfoot>' : '';
 
   /* O envio para contas a pagar saiu: a comissão entra na folha de pagamento,
@@ -7546,13 +8019,23 @@ function telaComissoes(){
     + '<div class="kpis">'
     + kpi('Total das comissões', moeda(rd(dc.totais.porCom.reduce((a,b) => a + b, 0))),
           (mes ? mesBR(mes) : 'todo o período')
-          + (t ? ' · busca: ' + t : '') + ' · ' + recs.length + ' recebimento(s)', 'p')
+          // o cartão do total soma o período inteiro, mesmo com um comissionado
+          // escolhido: a contagem aqui tem de ser a mesma coisa
+          + (t ? ' · busca: ' + t : '') + ' · ' + dc.todos.length + ' recebimento(s)', 'p')
     + coms.map((c,i) => kpi(c.NOME, moeda(dc.totais.porCom[i]),
-          dc.totais.porComQtd[i] + ' recebimento(s)', 'b')).join('')
+          dc.totais.porComQtd[i] + ' recebimento(s)'
+            + (dc.comSel && dc.comSel.ID === c.ID ? ' · filtrando' : ''), 'b',
+          {on:'filtrarComissionado(\''+c.ID+'\')', sel: dc.comSel && dc.comSel.ID === c.ID,
+           dica:'Ver só os recebimentos de ' + c.NOME})).join('')
     + '</div>'
     + '<div class="filtros">' + campoBusca('Cliente, pasta, subclasse…')
     + selMes('fMesC', mes, mesesComComissao())
-    + botaoLimpar(['busca','fMesC']) + '</div>'
+    + botaoLimpar(['busca','fMesC','fCom']) + '</div>'
+    + (dc.comSel
+       ? '<p class="mini" style="margin:-6px 0 12px">Mostrando só os recebimentos com comissão de <b>'
+         + esc(dc.comSel.NOME) + '</b> — ' + recs.length + ' de ' + dc.todos.length + '. '
+         + '<a href="#" onclick="filtrarComissionado(\''+dc.comSel.ID+'\');return false">ver todos</a></p>'
+       : '')
     + (coms.length
       ? '<div class="card"><div class="tw fixa"><table><thead>'+cabecalho+'</thead><tbody>'+linhas+'</tbody>'+rodape+'</table></div></div>'
       : '<div class="card">'+vazio('Nenhum comissionado cadastrado','Cadastre os comissionados e as regras por categoria na engrenagem, em Regras de comissão.')+'</div>');
@@ -8496,6 +8979,10 @@ async function aplicarMassaDetalhe(){
   if (!cat && !subNova && !limpaSub) return toast('Escolha a categoria ou a subcategoria.','erro');
   const jaExiste = (DB.SUBCATEGORIAS||[]).some(x => chaveCat(x.NOME) === chaveCat(subNova));
   if (subNova && !jaExiste && bloqueiaNaoMaster('subcategorias')) return;
+  /* mudar em massa para uma categoria que exige subcategoria sem dizer qual
+     deixaria todos os marcados sem ela de uma vez */
+  const faltaMassa = cat && !limpaSub ? faltaSubcat(cat, subNova) : '';
+  if (faltaMassa) return toast(faltaMassa,'erro');
   const lote = [];
   marcados.forEach(i => {
     const aba = i.tipo === 'pagar' ? 'CONTAS_PAGAR' : 'CONTAS_RECEBER';
