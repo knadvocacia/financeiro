@@ -377,7 +377,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v15.6';
+const VERSAO_APP = 'v15.7';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -2483,38 +2483,52 @@ const ehExec = r => String((r && r.EXEC) || '').toUpperCase() === 'SIM';
 function dadosExec(){
   const t = FILTROS.busca, de = FILTROS.exDe || '', ate = FILTROS.exAte || '',
         fPra = FILTROS.exPra || '', fCat = FILTROS.exCat || '';
-  /* o período olha a data do acordo; acordo sem data entra pela data de
-     cadastro, senão ele sumiria de qualquer relação com período */
+  /* Duas datas diferentes, de propósito:
+     — o que já entrou é filtrado pela DATA DO CRÉDITO, a da conciliação
+       bancária, e o valor "recebido" é só o que caiu dentro do período. Antes
+       somava todas as parcelas recebidas do acordo, de qualquer data, e por
+       isso um acordo creditado em outubro aparecia com o total do acordo
+       inteiro em vez do crédito daquele dia;
+     — o que ainda não entrou não tem data de crédito, então é filtrado pela
+       data do acordo (ou a de cadastro, se o acordo não tiver data). */
   const dataAcordo = l => String(l.DATA_ACORDO || '').slice(0,10)
     || String(l.CRIADO_EM || '').slice(0,10);
-  const acordos = (DB.LANCAMENTOS||[]).filter(ehExec)
-    .filter(l => casa(l, ['PASTA','CLIENTE','N_PROCESSO','PRACA','DOC','SUBCLASSE','ADVOGADO'], t))
-    .filter(l => (!fPra || l.PRACA === fPra) && (!fCat || l.SUBCLASSE === fCat))
-    .filter(l => entreDatas(dataAcordo(l), de, ate))
-    .map(l => {
-      const ps = (DB.PARCELAS||[]).filter(p => p.LANC_ID === l.ID);
-      const recb = ps.filter(p => p.STATUS === 'Recebida');
-      const recebido = rd(recb.reduce((sm,p) => sm + n(p.VALOR_CREDITADO || p.VALOR), 0));
-      const previsto = rd(ps.reduce((sm,p) => sm + n(p.VALOR), 0));
-      return {l, data:dataAcordo(l), ps, recb, recebido, previsto,
-              aberto: rd(previsto - recebido)};
-    })
+  const noPeriodo = d => entreDatas(d, de, ate);
+  const cabe = l => casa(l, ['PASTA','CLIENTE','N_PROCESSO','PRACA','DOC','SUBCLASSE','ADVOGADO'], t)
+    && (!fPra || l.PRACA === fPra) && (!fCat || l.SUBCLASSE === fCat);
+
+  const todos = (DB.LANCAMENTOS||[]).filter(ehExec).filter(cabe).map(l => {
+    const ps = (DB.PARCELAS||[]).filter(p => p.LANC_ID === l.ID);
+    const recebidas = ps.filter(p => p.STATUS === 'Recebida');
+    // só os créditos que caíram dentro do período
+    const recb = recebidas.filter(p => noPeriodo(p.DATA_CREDITO));
+    const datas = [...new Set(recb.map(p => String(p.DATA_CREDITO||'').slice(0,10)).filter(Boolean))].sort();
+    return {l, ps, recebidas, recb, datas,
+      data: dataAcordo(l),
+      // a data que ordena e que aparece na lista do que entrou
+      dataCred: datas[datas.length-1] || '',
+      recebido: rd(recb.reduce((sm,p) => sm + n(p.VALOR_CREDITADO || p.VALOR), 0)),
+      previsto: rd(ps.reduce((sm,p) => sm + n(p.VALOR), 0)),
+      // o que falta é o que não foi recebido, de qualquer data
+      aberto: rd(ps.filter(p => p.STATUS !== 'Recebida').reduce((sm,p) => sm + n(p.VALOR), 0))};
+  });
+
+  const recebidos = todos.filter(x => x.recb.length)
+    .sort((a2,b2) => String(b2.dataCred).localeCompare(String(a2.dataCred)));
+  /* nunca teve crédito nenhum: é o que realmente falta entrar */
+  const aReceber = todos.filter(x => !x.recebidas.length && noPeriodo(x.data))
     .sort((a2,b2) => String(b2.data).localeCompare(String(a2.data)));
+
   const avulsas = (DB.CONTAS_RECEBER||[]).filter(ehExec)
     .filter(c => casa(c, ['DESCRICAO','CLIENTE','PASTA','N_PROCESSO','PRACA','CATEGORIA'], t))
     .filter(c => (!fPra || c.PRACA === fPra) && (!fCat || c.CATEGORIA === fCat))
-    .filter(c => entreDatas(c.STATUS === 'Recebido' ? c.DATA_RECEB : c.VENCIMENTO, de, ate))
+    .filter(c => noPeriodo(c.STATUS === 'Recebido' ? c.DATA_RECEB : c.VENCIMENTO))
     .sort((a2,b2) => String(b2.VENCIMENTO||'').localeCompare(String(a2.VENCIMENTO||'')));
-  /* O relatório é do que já entrou: acordo com qualquer parcela conciliada
-     conta como recebido, e o que ainda não teve crédito nenhum fica numa
-     lista à parte, para os números do período não misturarem dinheiro que
-     entrou com dinheiro que talvez entre. */
-  const recebidos = acordos.filter(x => x.recb.length);
-  const aReceber  = acordos.filter(x => !x.recb.length);
   const avRecebidas = avulsas.filter(c => c.STATUS === 'Recebido');
   const avAbertas   = avulsas.filter(c => c.STATUS !== 'Recebido');
+
   const soma = (arr, campo) => somaCampo(arr.map(x => x.l), campo);
-  return {acordos, avulsas, recebidos, aReceber, avRecebidas, avAbertas,
+  return {acordos:todos, avulsas, recebidos, aReceber, avRecebidas, avAbertas,
     total:   soma(recebidos, 'VALOR_TOTAL'),
     suc:     soma(recebidos, 'SUCUMBENCIA'),
     recebido: rd(recebidos.reduce((sm,x) => sm + x.recebido, 0)),
@@ -2525,9 +2539,6 @@ function dadosExec(){
     avulso:    somaCampo(avRecebidas, 'VALOR'),
     avulsoPrev: somaCampo(avAbertas, 'VALOR')};
 }
-/* Os meses que têm algo da EXEC, do mais novo para o mais antigo. O acordo
-   entra pela data do acordo e a conta avulsa pelo vencimento ou pelo
-   recebimento — as mesmas datas que o filtro de período usa. */
 function mesesComExec(){
   const s2 = new Set();
   (DB.LANCAMENTOS||[]).filter(ehExec).forEach(l => {
@@ -2563,11 +2574,19 @@ function telaExec(){
     .concat((DB.CONTAS_RECEBER||[]).filter(ehExec).map(c => c.PRACA)))]
     .filter(Boolean).sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
 
-  const linhaAc = x => {
-    const l = x.l, pct = x.previsto ? Math.round(x.recebido / x.previsto * 100) : 0;
+  const linhaAc = (x, comCredito) => {
+    const l = x.l, pct = x.ps.length ? Math.round(x.recebidas.length / x.ps.length * 100) : 0;
     return '<tr>'
-      + '<td>'+(l.DATA_ACORDO ? dataBR(l.DATA_ACORDO) : '—')
-        + (l.ADVOGADO ? '<div class="mini">'+esc(l.ADVOGADO)+'</div>' : '')+'</td>'
+      /* na lista do que entrou, a data é a do crédito — é a pergunta que se
+         faz ali ("quando caiu?"); a do acordo fica abaixo, menor */
+      + (comCredito
+         ? '<td>'+(x.datas.length > 1
+              ? dataBR(x.datas[0]) + ' a ' + dataBR(x.dataCred)
+              : dataBR(x.dataCred))
+           + '<div class="mini">acordo ' + (l.DATA_ACORDO ? dataBR(l.DATA_ACORDO) : '—')
+           + (l.ADVOGADO ? ' · ' + esc(l.ADVOGADO) : '') + '</div></td>'
+         : '<td>'+(l.DATA_ACORDO ? dataBR(l.DATA_ACORDO) : '—')
+           + (l.ADVOGADO ? '<div class="mini">'+esc(l.ADVOGADO)+'</div>' : '')+'</td>')
       + '<td>'+pastaCliente(l.PASTA, l.CLIENTE)+clipeAnexos(l)+'</td>'
       + '<td>'+esc(l.N_PROCESSO||'—')+'<div class="mini">'+esc(l.PRACA||'')+'</div></td>'
       + '<td>'+esc(l.SUBCLASSE||'—')
@@ -2577,7 +2596,11 @@ function telaExec(){
       /* o andamento das parcelas vai junto do valor recebido, em vez de uma
          coluna só para ele: com dez colunas a tabela pedia rolagem lateral */
       + '<td class="num">'+nMoeda(x.recebido)
-        + '<div class="mini">'+x.recb.length+' de '+x.ps.length+' parcelas</div>'
+        // em duas linhas curtas: numa só, a coluna ficava larga a ponto de
+        // empurrar os botões para fora da tela
+        + (comCredito ? '<div class="mini">' + x.recb.length
+            + (x.recb.length > 1 ? ' créditos' : ' crédito') + '</div>' : '')
+        + '<div class="mini">'+x.recebidas.length+'/'+x.ps.length+' parcelas</div>'
         + '<div class="barra"><i style="width:'+pct+'%"></i></div></td>'
       + '<td class="num'+(x.aberto ? '' : ' ok')+'">'+nMoeda(x.aberto)+'</td>'
       + '<td style="text-align:right;white-space:nowrap">'
@@ -2600,9 +2623,10 @@ function telaExec(){
     + (soLeitura() ? '' : '<button class="btn sm sec" onclick="editarDoDRE(\'receber\',\''+c.ID+'\')">Editar</button>')
     + seloAutoria(c) + '</td></tr>';
 
-  const cabAc = '<th>Data do acordo</th><th>Pasta / cliente</th><th>Processo / praça</th>'
+  const cabAc = pri => '<th>'+pri+'</th><th>Pasta / cliente</th><th>Processo / praça</th>'
     + '<th>Categoria</th><th class="num">Valor total</th><th class="num">Sucumbência</th>'
-    + '<th class="num">Recebido</th><th class="num">A receber</th><th></th>';
+    + '<th class="num">Recebido</th>'
+    + '<th class="num">A receber</th><th></th>';
   const cabAv = '<th>Vencimento</th><th>Descrição / cliente</th><th>Processo / praça</th>'
     + '<th>Categoria</th><th class="num">Valor</th><th>Situação</th><th></th>';
 
@@ -2647,12 +2671,15 @@ function telaExec(){
     + '<div class="campo limpar"><label>&nbsp;</label>'
       + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
     + '</div>'
-    + '<p class="mini" style="margin:-6px 0 12px">O período olha a <b>data do acordo</b> nos acordos e o '
-    + '<b>vencimento</b> (ou a data do recebimento, se já recebido) nas contas a receber avulsas.</p>'
+    + '<p class="mini" style="margin:-6px 0 12px">No que já entrou, o período olha a <b>data do crédito</b> '
+    + '(a da conciliação bancária). No que ainda não entrou — que não tem crédito — olha a '
+    + '<b>data do acordo</b>, e nas contas avulsas o vencimento.</p>'
     + (mostra('ok') ? '<div class="card"><h3>Recebidos</h3>'
-    + '<p class="mini">Processos com pelo menos uma parcela já conciliada.</p>'
-    + '<div class="tw"><table><thead><tr>'+cabAc+'</tr></thead>'
-    + '<tbody>'+(d.recebidos.length ? d.recebidos.map(linhaAc).join('') : vazioAc('recebido no período'))+'</tbody>'
+    + '<p class="mini">O que foi conciliado no período, pela <b>data do crédito</b>. '
+    + 'O valor é o que caiu nesses dias, não o total do acordo.</p>'
+    + '<div class="tw"><table><thead><tr>'+cabAc('Recebido em')+'</tr></thead>'
+    + '<tbody>'+(d.recebidos.length ? d.recebidos.map(x => linhaAc(x, 1)).join('')
+                 : vazioAc('recebido no período'))+'</tbody>'
     + rodapeTotal(d.recebidos.length, 'Total recebido', 4, [d.total, d.suc, d.recebido, d.aberto], 1)
     + '</table></div></div>' : '')
     + (mostra('ok') && d.avRecebidas.length
@@ -2668,7 +2695,7 @@ function telaExec(){
          + '<h3>Ainda não recebidos</h3>'
          + '<p class="mini">Nada caiu na conta ainda — estes valores não entram nos números de cima.</p>'
          + (d.aReceber.length
-            ? '<div class="tw"><table><thead><tr>'+cabAc+'</tr></thead>'
+            ? '<div class="tw"><table><thead><tr>'+cabAc('Data do acordo')+'</tr></thead>'
               + '<tbody>'+d.aReceber.map(linhaAc).join('')+'</tbody>'
               + rodapeTotal(d.aReceber.length, 'Total a receber', 4,
                   [d.totalPrev, d.sucPrev, 0, d.previsto], 1)
@@ -2687,15 +2714,17 @@ function telaExec(){
    situação que está na tela */
 function exportarExec(soRecebidos){
   const d = dadosExec();
-  const cab = ['Situação do processo','Tipo','Data','Pasta','Cliente','Processo','Praça','Categoria',
-               'Subcategoria','Advogado','Valor total','Sucumbência','Recebido','A receber',
-               'Parcelas recebidas','Parcelas','Situação'];
+  const cab = ['Situação do processo','Tipo','Data do acordo','Recebido em','Pasta','Cliente',
+               'Processo','Praça','Categoria','Subcategoria','Advogado','Valor total','Sucumbência',
+               'Recebido no período','A receber','Créditos no período','Parcelas','Situação'];
   const linhaAc = (x, grupo) => [grupo, 'Acordo', dataBR(x.l.DATA_ACORDO) || dataBR(x.data),
+      x.dataCred ? dataBR(x.dataCred) : '',
       x.l.PASTA||'', x.l.CLIENTE||'', x.l.N_PROCESSO||'', x.l.PRACA||'', x.l.SUBCLASSE||'',
       x.l.SUBCATEGORIA||'', x.l.ADVOGADO||'', n(x.l.VALOR_TOTAL), n(x.l.SUCUMBENCIA),
       x.recebido, x.aberto, x.recb.length, x.ps.length, x.l.STATUS||''];
-  const linhaAv = (c, grupo) => [grupo, 'Conta a receber', dataBR(c.VENCIMENTO), c.PASTA||'',
-      c.CLIENTE||'', c.N_PROCESSO||'', c.PRACA||'', c.CATEGORIA||'', c.SUBCATEGORIA||'', '',
+  const linhaAv = (c, grupo) => [grupo, 'Conta a receber', dataBR(c.VENCIMENTO),
+      c.STATUS === 'Recebido' ? dataBR(c.DATA_RECEB) : '',
+      c.PASTA||'', c.CLIENTE||'', c.N_PROCESSO||'', c.PRACA||'', c.CATEGORIA||'', c.SUBCATEGORIA||'', '',
       n(c.VALOR), 0, c.STATUS === 'Recebido' ? n(c.VALOR) : 0,
       c.STATUS === 'Recebido' ? 0 : n(c.VALOR), '', '', c.STATUS||''];
   // a planilha sai na mesma ordem da tela: primeiro o recebido, depois o resto
