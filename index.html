@@ -377,7 +377,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v15.8';
+const VERSAO_APP = 'v16.0';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -3368,9 +3368,20 @@ function lancDoCP(c){
   const p = parcDe(c.PARCELA_ID);
   return p ? p.LANC_ID : '';
 }
-const cpEmExecucao = c => emExecucao(lancDoCP(c));
-const cpAguardando = c => aguardaHomolog(lancDoCP(c));
-const cpAguardandoGuia = c => aguardaGuia(lancDoCP(c));
+/* A suspensão da pasta esconde de contas a pagar os repasses que ainda não são
+   devidos: o cliente não pagou, logo não há o que repassar. Mas o repasse de
+   uma parcela JÁ CONCILIADA é dinheiro do cliente que está na conta do
+   escritório — continua devido mesmo que a pasta vá para execução, homologação
+   ou guia por causa das OUTRAS parcelas. Sem esta ressalva a conta nascia com o
+   crédito e sumia das duas listas no dia em que a pasta era suspensa: não
+   aparecia em contas a pagar (escondida) nem em contas pagas (não foi paga). */
+const cpDeParcelaRecebida = c => {
+  const p = c && c.PARCELA_ID ? parcDe(c.PARCELA_ID) : null;
+  return !!p && p.STATUS === 'Recebida';
+};
+const cpEmExecucao = c => !cpDeParcelaRecebida(c) && emExecucao(lancDoCP(c));
+const cpAguardando = c => !cpDeParcelaRecebida(c) && aguardaHomolog(lancDoCP(c));
+const cpAguardandoGuia = c => !cpDeParcelaRecebida(c) && aguardaGuia(lancDoCP(c));
 const lancsEmExecucao = () => (DB.LANCAMENTOS||[]).filter(l => emExecucao(l.ID));
 /* Pagar significa que os dados do cliente chegaram: a conta sai da lista de
    sem dados bancários na hora, mesmo que a marca ainda esteja gravada nela.
@@ -3865,6 +3876,27 @@ function montarCreditoTodos(){
       detalhe:'Pasta ' + (l.PASTA||'—') + ' · proc. ' + (l.N_PROCESSO||'—'),
       doc:l.DOC, proc:l.N_PROCESSO, nome:l.CLIENTE, pasta:l.PASTA, suspensa:sus });
   });
+  /* A pasta suspensa que não tem nenhuma parcela em aberto — porque elas ainda
+     não foram lançadas, ou já foram todas recebidas — não tinha como aparecer
+     aqui, já que a lista é montada a partir das parcelas. Mas é justamente a
+     pasta que se procura quando o alvará sai e o dinheiro cai. Entra como
+     destino própria: ao conciliar, o sistema cria a parcela com o valor do
+     extrato e tira a pasta da suspensão. */
+  (DB.LANCAMENTOS||[]).forEach(l => {
+    const sus = emExecucao(l.ID) ? 'pasta em execução'
+              : aguardaHomolog(l.ID) ? 'pasta aguardando homologação'
+              : aguardaGuia(l.ID) ? 'pasta aguardando guia' : '';
+    if (!sus) return;
+    if ((DB.PARCELAS||[]).some(p => p.LANC_ID === l.ID && p.STATUS !== 'Recebida')) return;
+    const recebido = rd((DB.PARCELAS||[]).filter(p => p.LANC_ID === l.ID && p.STATUS === 'Recebida')
+      .reduce((sm,p) => sm + n(p.VALOR_CREDITADO || p.VALOR), 0));
+    const saldo = rd(n(l.VALOR_TOTAL) - recebido);
+    extra.push({ tipo:'pasta', id:l.ID, valor: saldo > 0 ? saldo : 0, venc:'',
+      titulo:l.CLIENTE || '—', sub:'Pasta sem parcela em aberto',
+      detalhe:'Pasta ' + (l.PASTA||'—') + ' · proc. ' + (l.N_PROCESSO||'—'),
+      doc:l.DOC, proc:l.N_PROCESSO, nome:l.CLIENTE, pasta:l.PASTA,
+      suspensa:sus, semBoleto: saldo <= 0 });
+  });
   return candidatosCredito().concat(extra);
 }
 /* candidatos para um débito na conta: contas a pagar em aberto e já liberadas */
@@ -4194,6 +4226,10 @@ function alvoUnico(id){
   if (cp) return {tipo:'pagar', id, cp, quem:'<b>'+esc(cp.FAVORECIDO||cp.DESCRICAO||'—')+'</b>'
             + '<div class="mini">'+esc(cp.CATEGORIA||'')+'</div>',
             resumo:(cp.FAVORECIDO || cp.DESCRICAO || '—'), cli:0, esc:0};
+  const lanc = lancDe(id);
+  if (lanc && lanc.ID) return {tipo:'pasta', id, l:lanc,
+    quem:pastaCliente(lanc.PASTA, lanc.CLIENTE),
+    resumo:(lanc.PASTA ? lanc.PASTA + ' · ' : '') + (lanc.CLIENTE || '—'), cli:0, esc:0};
   const cr = indices().cr.get(id);
   if (cr) return {tipo:'receber', id, cr,
     quem: cr.PASTA ? pastaCliente(cr.PASTA, cr.CLIENTE) : '<b>'+esc(cr.CLIENTE||cr.DESCRICAO||'—')+'</b>',
@@ -4278,6 +4314,7 @@ function abrirAlvoDoMov(movId, i){
 }
 function abrirUmAlvo(a){
   if (a.tipo === 'parcela') return verParcelas(a.p.LANC_ID);
+  if (a.tipo === 'pasta') return verParcelas(a.id);
   if (a.tipo === 'receber') return formRecebida(a.id);
   if (a.tipo === 'pagar') return formCP(a.id);
   toast('Registro de origem não encontrado — ele pode ter sido excluído.','erro');
@@ -4409,7 +4446,23 @@ function loteDoAlvo(m, alvoId, valor, forcar){
   if (cp) return lotePagamento(m, cp, valor, forcar);
   const cr = indices().cr.get(alvoId);
   if (cr) return loteRecebimento(m, cr, valor);
+  const l = lancDe(alvoId);
+  if (l && l.ID) return loteParcelaNova(m, l, valor);
   return {erro:'Registro de destino não encontrado.'};
+}
+/* Conciliou direto na pasta: a parcela que faltava nasce aqui, já com o valor
+   do extrato, e dali em diante é uma parcela como qualquer outra — o rateio, o
+   repasse, a comissão e o fim da suspensão saem do mesmo caminho de sempre. */
+function loteParcelaNova(m, l, valor){
+  const ps = (DB.PARCELAS||[]).filter(x => x.LANC_ID === l.ID);
+  const nova = {ID:uid('pc'), LANC_ID:l.ID, TIPO:'Acordo',
+    NUM: ps.reduce((mx,x) => Math.max(mx, n(x.NUM)), 0) + 1,
+    VENCIMENTO:m.DATA, VALOR:rd(valor), STATUS:'Em aberto',
+    OBS:'Parcela criada ao conciliar o crédito de ' + dataBR(m.DATA)};
+  const r = loteParcela(m, nova, valor);
+  if (r.erro) return r;
+  return {lote:r.lote, resumo:'parcela ' + nova.NUM + ' criada na pasta '
+    + (l.PASTA || '—') + ' · ' + r.resumo};
 }
 
 async function conciliar(movId, alvoId, forcar){
@@ -4724,6 +4777,7 @@ function valorDoAlvo(a){
   if (a.tipo === 'parcela') return n(a.p.VALOR);
   if (a.tipo === 'pagar') return n(a.cp.VALOR);
   if (a.tipo === 'receber') return n(a.cr.VALOR);
+  // a pasta não tem valor lançado: usa o do extrato, sem perguntar diferença
   return 0;
 }
 /* Baixa um registro com a soma de vários movimentos do extrato. */
