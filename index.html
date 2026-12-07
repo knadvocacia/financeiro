@@ -135,6 +135,8 @@ tr.grifo{background:var(--brass-l)}
 body.consulta .btn.per,
 body.consulta .btn.ok,
 body.consulta .btn:not(.sec):not(.x){display:none !important}
+/* perfil que não exclui: o botão de excluir sai da tela, e o de editar fica */
+body.semexcluir .btn.per{display:none !important}
 /* quadradinho de autoria: quem lançou e quando, ao parar o mouse em cima */
 .selo-aut{display:inline-block;width:11px;height:11px;line-height:11px;margin-left:6px;border-radius:3px;
   border:1px solid var(--line);background:var(--surface2);color:transparent;font-size:1px;
@@ -377,7 +379,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v16.0';
+const VERSAO_APP = 'v16.1';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -793,7 +795,7 @@ function salvarLoteRapido(lote){
   return r;
 }
 function excluirLoteRapido(apagar){
-  if (bloqueiaConsulta()) return Promise.resolve();
+  if (bloqueiaExclusao()) return Promise.resolve();
   apagar.forEach(a => { DB[a.aba] = (DB[a.aba]||[]).filter(x => x.ID !== a.id); });
   invalidarIdx(); render();
   return enfileirar([], apagar);
@@ -823,7 +825,7 @@ window.addEventListener('beforeunload', e => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) descarregarFila(); });
 async function excluir(aba, id){
-  if (bloqueiaConsulta()) return;
+  if (bloqueiaExclusao()) return;
   DB[aba] = (DB[aba]||[]).filter(x => x.ID !== id);
   return enfileirar([], [{aba, id}]);
 }
@@ -977,6 +979,25 @@ const MODULOS = [
    página: para isso o bloqueio teria de ser no Apps Script, que hoje não
    recebe quem é o usuário em cada gravação. */
 const soLeitura = () => String((USER && USER.PERFIL) || '').toUpperCase() === 'CONSULTA';
+/* O sócio lança e edita, mas não apaga: exclusão some um registro e o histórico
+   dele junto, e não há como saber depois o que havia ali. Correção se faz
+   editando. Vale para qualquer exclusão — cadastro, lançamento, anexo — e
+   também para o "desfazer" da conciliação, que apaga o repasse e as comissões
+   que o crédito criou. */
+const PERFIS_SEM_EXCLUIR = ['SOCIO','CONSULTA'];
+const podeExcluir = () => PERFIS_SEM_EXCLUIR.indexOf(String((USER && USER.PERFIL) || '').toUpperCase()) < 0;
+let AVISOU_EXCL = 0;
+function bloqueiaExclusao(){
+  if (podeExcluir()) return false;
+  if (soLeitura()) return bloqueiaConsulta();
+  const agora = Date.now();
+  if (agora - AVISOU_EXCL > 1200){
+    AVISOU_EXCL = agora;
+    toast('Seu perfil não exclui registros. Use o botão Editar para corrigir, '
+      + 'ou peça a exclusão a quem administra.','erro');
+  }
+  return true;
+}
 let AVISOU_CONSULTA = 0;
 function bloqueiaConsulta(){
   if (!soLeitura()) return false;
@@ -1031,6 +1052,9 @@ function mostrarVersao(){
 /* botão que o usuário não pode usar não fica na tela só para dar recado de erro */
 function pintarBotoesTopo(){
   mostrarVersao();
+  // a classe tira da tela todo botão de excluir deste perfil
+  const b3 = document.body;
+  if (b3 && b3.classList) b3.classList[podeExcluir() ? 'remove' : 'add']('semexcluir');
   const mostra = (id, ok) => {
     const e = document.getElementById(id);
     if (e) e.style.display = ok ? '' : 'none';
@@ -1731,6 +1755,10 @@ function formUsuario(id){
     + '<div class="campo"><label for="usPerfil">Perfil</label><select id="usPerfil">'
       + ['ADMIN','FINANCEIRO','SOCIO','CONSULTA'].map(p => '<option'+(u.PERFIL===p?' selected':'')+'>'+p+'</option>').join('')
       + '</select></div>'
+    + '<p class="mini full" style="margin:-6px 0 4px"><b>ADMIN</b> e <b>FINANCEIRO</b> fazem tudo nas abas '
+    + 'liberadas. <b>SÓCIO</b> lança e edita, mas não exclui nada — nem cadastro, nem anexo, nem desfaz '
+    + 'conciliação. <b>CONSULTA</b> só olha. Criar categoria, subcategoria, praça e centro de custo é '
+    + 'só do master.</p>'
     + '<div class="campo full"><label for="usSenha">'+(id?'Nova senha (em branco mantém a atual)':'Senha')+'</label>'
       + '<input id="usSenha" type="password" autocomplete="new-password"></div>'
     + '<div class="campo"><label for="usAtivo">Situação</label><select id="usAtivo"><option value="SIM">Ativo</option>'
@@ -2052,7 +2080,9 @@ function listaComissionados(){
     + L.map(c => '<span class="pill'+(c.ATIVO==='NAO'?' off':'')+'"><b>'+esc(c.NOME)+'</b> '
       + nMoeda(c.PCT_PADRAO)+'% padrão'
       + '<button title="Editar" onclick="formComissionado(\''+c.ID+'\')">✎</button>'
-      + '<button title="Excluir" onclick="apagarReg(\'COMISSIONADOS\',\''+c.ID+'\',\''+esc(c.NOME)+'\',\'regras\')">✕</button></span>').join('')
+      + (podeExcluir()
+         ? '<button title="Excluir" onclick="apagarReg(\'COMISSIONADOS\',\''+c.ID+'\',\''+esc(c.NOME)+'\',\'regras\')">✕</button>'
+         : '') + '</span>').join('')
     + '</div>';
 }
 function formComissionado(id){
@@ -2405,6 +2435,7 @@ async function gravarGeral(){
 }
 
 async function apagarReg(aba, id, nome, voltar){
+  if (bloqueiaExclusao()) return;
   if (!confirm('Excluir "'+nome+'"? Esta ação não pode ser desfeita.')) return;
   carregandoOn('Excluindo…');
   try{ await excluir(aba, id); toast('Excluído.','ok'); if (voltar) abrirConfig(voltar); render(); }
@@ -4284,7 +4315,9 @@ function listaConciliados(L){
           + '<td class="num">'+(a.cli?nMoeda(a.cli):'—')+'</td><td class="num">'+(a.esc?nMoeda(a.esc):'—')+'</td>'
           + '<td style="text-align:right;white-space:nowrap">'
           + '<button class="btn sm sec" onclick="abrirAlvo(\''+m.ID+'\')">Abrir</button> '
-          + '<button class="btn sm sec" onclick="desfazer(\''+m.ID+'\')">Desfazer</button></td></tr>'; }).join('')
+          + (podeExcluir()
+             ? '<button class="btn sm sec" onclick="desfazer(\''+m.ID+'\')">Desfazer</button>' : '')
+          + '</td></tr>'; }).join('')
     + '</tbody></table></div></div>';
 }
 /* abre o registro que recebeu a baixa deste movimento */
@@ -4995,6 +5028,8 @@ function grupoConciliacao(movId){
   return {movs:[...movs.values()], ids:[...ids]};
 }
 async function desfazer(movId, semPerguntar){
+  // desfazer apaga o repasse e as comissões que o crédito criou
+  if (bloqueiaExclusao()) return;
   const m = (DB.EXTRATO||[]).find(x => x.ID === movId); if (!m) return;
   const g = grupoConciliacao(movId);
   const alvos = g.ids.map(alvoUnico).filter(a => a.tipo);
@@ -7334,6 +7369,7 @@ function verAnexo(id, indice){
    nos três, então o que muda é só a aba. */
 const ABAS_ANEXO = {CONTAS_PAGAR:'conta', CONTAS_RECEBER:'conta a receber', LANCAMENTOS:'lançamento'};
 async function removerAnexo(aba, id, indice){
+  if (bloqueiaExclusao()) return;
   const c = (DB[aba]||[]).find(x => x.ID === id); if (!c) return;
   const lista = anexosDe(c);
   const i = Number(indice);
@@ -7365,7 +7401,9 @@ function listaAnexosHTML(c, aba){
         + esc(nomeAnexo(a,i)) + '</a>'
       + '<button class="btn sm sec" onclick="verAnexo(\''+(c.ID||'')+'\','+i+')">Ver</button>'
       + '<a class="btn sm sec" href="'+esc(urlAnexo(a))+'" target="_blank" rel="noopener" download>Baixar</a>'
-      + '<button class="btn sm sec" onclick="removerAnexo(\''+ab+'\',\''+(c.ID||'')+'\','+i+')">Remover</button>'
+      + (podeExcluir()
+         ? '<button class="btn sm sec" onclick="removerAnexo(\''+ab+'\',\''+(c.ID||'')+'\','+i+')">Remover</button>'
+         : '')
       + '</div>').join('')
     + '</div>'
     + '<p class="mini" style="margin-top:5px">'+lista.length+' anexo(s). "Ver" abre aqui dentro, sem baixar. '
@@ -9362,7 +9400,8 @@ function telaContaCorrente(){
           + '<td class="num'+(r.saldo < 0 ? ' neg' : '')+'">'+nMoeda(r.saldo)+'</td>'
           + '<td style="text-align:right;white-space:nowrap">'
           + '<button class="btn sm sec" onclick="abrirAlvo(\''+r.m.ID+'\')">Abrir</button> '
-          + '<button class="btn sm sec" onclick="desfazer(\''+r.m.ID+'\')">Desfazer</button>'
+          + (podeExcluir()
+             ? '<button class="btn sm sec" onclick="desfazer(\''+r.m.ID+'\')">Desfazer</button>' : '')
           + seloAutoria(r.m) + '</td></tr>';
       }).join('')
       : '<tr><td colspan="8">'+vazio('Nenhum movimento conciliado','Concilie os créditos e débitos do extrato para vê-los aqui.')+'</td></tr>')
