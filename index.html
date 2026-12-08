@@ -267,20 +267,24 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .listaCats .check label{overflow-wrap:anywhere}
 .listaCats .mini{grid-column:1/-1}
 @media (max-width:720px){ .gradeMover{grid-template-columns:1fr} }
-/* listas de cadastro (categorias, subcategorias, praças, favorecidos) em
-   várias colunas: uma coluna só obrigava a rolar para ver o fim da lista */
-.gradeLista{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px 10px;align-items:start}
-.gradeLista .it{display:flex;gap:6px;align-items:flex-start;border:1px solid var(--line2);
-  border-radius:var(--r);padding:6px 8px;background:#fff;min-width:0}
-.gradeLista .it .txt{flex:1;min-width:0}
-.gradeLista .it .nm{font-size:13px;font-weight:600;overflow-wrap:anywhere;line-height:1.3}
-.gradeLista .it .sub{font-size:11px;color:var(--ink3);overflow-wrap:anywhere;margin-top:1px}
-.gradeLista .it .ac{display:flex;gap:1px;flex-shrink:0}
-.gradeLista .it .ac button{background:none;border:0;cursor:pointer;color:var(--ink2);font-size:14px;
-  line-height:1;padding:3px 5px;border-radius:4px}
-.gradeLista .it .ac button:hover{background:var(--line2);color:var(--ink)}
+/* listas de cadastro (categorias, subcategorias, praças, favorecidos): lista
+   de linhas, uma por item, repartida em colunas para o fim da lista caber na
+   tela sem rolar. Sem quadro em volta: só um fio separando as linhas. */
+.gradeLista{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));
+  gap:0 26px;align-items:start;border-top:1px solid var(--line2)}
+.gradeLista .it{display:flex;gap:8px;align-items:baseline;min-width:0;
+  padding:5px 2px;border-bottom:1px solid var(--line2)}
+.gradeLista .it:hover{background:var(--surface2)}
+.gradeLista .it .txt{flex:1;min-width:0;line-height:1.35}
+.gradeLista .it .nm{font-size:13px;overflow-wrap:anywhere}
+.gradeLista .it .sub{font-size:11px;color:var(--ink3);overflow-wrap:anywhere}
+.gradeLista .it .ac{display:flex;gap:1px;flex-shrink:0;align-self:center}
+.gradeLista .it .ac button{background:none;border:0;cursor:pointer;color:var(--ink3);font-size:13px;
+  line-height:1;padding:2px 4px;border-radius:4px}
+.gradeLista .it:hover .ac button{color:var(--ink2)}
+.gradeLista .it .ac button:hover{background:var(--line);color:var(--ink)}
 .gradeLista .it .ac button.per:hover{color:var(--neg)}
-.gradeLista .it .ac button.cnt{font-size:11px;font-weight:600;color:var(--ink2)}
+.gradeLista .it .ac button.cnt{font-size:11px;font-weight:600}
 .gradeLista .vazio{grid-column:1/-1;padding:14px}
 body.semexcluir .gradeLista .ac button.per{display:none !important}
 .grade .full{grid-column:1/-1}
@@ -398,7 +402,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v16.3';
+const VERSAO_APP = 'v16.4';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1453,9 +1457,11 @@ function tabelaSimples(cols, linhas){
    linha menor de detalhe e botões de ícone. */
 function listaGrade(itens, vazio2){
   if (!itens.length) return '<div class="gradeLista"><p class="vazio">'+vazio2+'</p></div>';
+  /* nome e detalhe na mesma linha, como numa lista: o detalhe quebra para
+     baixo sozinho quando não couber */
   return '<div class="gradeLista">' + itens.map(i =>
-    '<div class="it"><div class="txt"><div class="nm">'+i.nome+'</div>'
-    + (i.sub ? '<div class="sub">'+i.sub+'</div>' : '')
+    '<div class="it"><div class="txt"><span class="nm">'+i.nome+'</span>'
+    + (i.sub ? ' <span class="sub">· '+i.sub+'</span>' : '')
     + '</div>' + (i.acoes ? '<div class="ac">'+i.acoes+'</div>' : '') + '</div>').join('')
     + '</div>';
 }
@@ -1472,7 +1478,9 @@ function cfgFavorecidos(){
   const itens = L.map(f => {
     const contas = (DB.CONTAS_PAGAR||[]).filter(c => c.FAVORECIDO === f.NOME);
     const emAberto = contas.filter(c => c.STATUS !== 'Pago').length;
-    const det = [f.DOC || '', f.CATEGORIA || '', f.ATIVO === 'NAO' ? 'inativo' : '']
+    /* o CPF/CNPJ saiu da linha: é longo, quebrava a lista em duas linhas e
+       aparece ao abrir o favorecido em Editar */
+    const det = [f.CATEGORIA || '', f.ATIVO === 'NAO' ? 'inativo' : '']
       .filter(Boolean).map(esc).join(' · ');
     return { nome: esc(f.NOME), sub: det,
       acoes: (contas.length
@@ -2027,15 +2035,18 @@ async function apagarCategoria(id, nome){
 function cfgSubclasses(){
   const L = (DB.SUBCLASSES||[]).slice().sort((a,b) =>
     (ehDebitoCat(a) - ehDebitoCat(b)) || String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  const itens = L.map(s => {
-    const marcas = [ehDebitoCat(s) ? 'débito' : 'crédito']
+  /* o tipo virou título de bloco e o detalhe de cada linha ficou só com o que
+     é exceção, para a lista não repetir "débito · sem registros" linha a linha */
+  const item = s => {
+    const marcas = []
       .concat(String(s.RATEIO||'').toUpperCase() === 'SIM' ? ['divide com o cliente'] : [])
       .concat(String(s.ACORDO||'').toUpperCase() === 'SIM' ? ['acordo parcelado'] : [])
       .concat(String(s.CPC||'').toUpperCase() === 'SIM' ? ['acordo CPC'] : [])
       .concat(String(s.GRUPO||'').trim() ? [s.GRUPO] : []);
     const u = usosDaCategoria(s.NOME);
+    if (u) marcas.push(u + ' registro(s)');
     return { nome: esc(s.NOME),
-      sub: esc(marcas.join(' · ')) + (u ? ' · <b>' + u + '</b> registro(s)' : ' · sem registros'),
+      sub: esc(marcas.join(' · ')),
       /* agrupar estava só em Geral, longe de onde se olha a lista de
          categorias; daqui já abre com esta marcada para passar tudo a outra */
       acoes: btnIco('✎','Editar','formSubclasse(\''+s.ID+'\')')
@@ -2043,7 +2054,11 @@ function cfgSubclasses(){
             'verificarMoverCategoria([\''+jsArg(s.NOME)+'\'])') : '')
         + btnIco('✕', u ? 'Tem registros — agrupe em outra categoria' : 'Excluir',
             'apagarCategoria(\''+s.ID+'\',\''+jsArg(s.NOME)+'\')', 'per') };
-  });
+  };
+  const credito = L.filter(s => !ehDebitoCat(s)).map(item);
+  const debito = L.filter(s => ehDebitoCat(s)).map(item);
+  const titulo = (t, n, aux) => '<p class="mini" style="margin:14px 0 4px"><b>' + t + '</b> · '
+    + n + ' · ' + aux + '</p>';
   const orfas = catsOrfas();
   return (ehMaster()
     ? '<div style="display:flex;gap:8px;margin-bottom:8px;align-items:flex-end;flex-wrap:wrap">'
@@ -2057,10 +2072,13 @@ function cfgSubclasses(){
          + '<span class="mini" style="margin-left:8px">Passa tudo de uma ou mais categorias para outra '
          + 'e apaga as que ficarem vazias.</span></div>'
        : '')
-    + '<p class="mini" style="margin-bottom:10px">As de <b>crédito</b> aparecem nos lançamentos, nos recebimentos e nas regras de comissão. '
-    + 'As de <b>débito</b> aparecem ao lançar uma conta a pagar. Marque em Editar as que <b>dividem com o cliente</b>. '
-    + L.length + ' categoria(s) cadastrada(s).</p>'
-    + listaGrade(itens, 'Nenhuma categoria cadastrada.')
+    + '<p class="mini" style="margin-bottom:2px">' + L.length + ' categoria(s) cadastrada(s). '
+    + 'Marque em Editar as que <b>dividem com o cliente</b>. '
+    + 'Ao lado do nome aparece só o que é exceção e quantos registros a categoria tem.</p>'
+    + titulo('Crédito', credito.length + ' categoria(s)', 'lançamentos, recebimentos e regras de comissão')
+    + listaGrade(credito, 'Nenhuma categoria de crédito.')
+    + titulo('Débito', debito.length + ' categoria(s)', 'contas a pagar')
+    + listaGrade(debito, 'Nenhuma categoria de débito.')
     + (orfas.length
        ? '<p class="mini" style="margin:14px 0 6px"><b>Fora do cadastro</b> — '
          + orfas.length + ' nome(s) que não está(ão) mais cadastrado(s) mas ainda tem(êm) registros, '
