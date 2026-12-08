@@ -402,7 +402,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v16.4';
+const VERSAO_APP = 'v16.5';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1940,8 +1940,11 @@ const ehCatEscritorio = nome => catsEscritorio().indexOf(chaveCat(nome)) > -1;
    Cada campo aceita vários nomes separados por vírgula, e os nomes de fábrica
    valem sempre junto com o que estiver gravado: a mesma conta já foi chamada
    de "Transferência Conta 2" e de "Aplicação" aqui, e quem renomeia a
-   categoria não tem de lembrar de vir mexer na configuração. */
-const CAT_APLICACAO_PADRAO = 'Transferência Conta 2, Aplicação';   // saída para a aplicação
+   categoria não tem de lembrar de vir mexer na configuração.
+   "Outras despesas" entrou nesta lista a pedido: ela sai das despesas
+   operacionais e do resultado do período e passa a aparecer só no quadro de
+   baixo, como as demais saídas que não são despesa do mês. */
+const CAT_APLICACAO_PADRAO = 'Transferência Conta 2, Aplicação, Outras despesas'; // saídas fora do resultado
 const CAT_RESGATE_PADRAO   = 'Crédito Conta 2, Resgate Aplicação'; // volta da aplicação
 const listaCats = (chave, padrao) => [...new Set(
   (String(cfg(chave, padrao)) + ',' + padrao).split(/[,;|]/).map(chaveCat).filter(Boolean))];
@@ -9041,12 +9044,12 @@ function dreComparativo(grupo, comSub){
               aplicado.map((v,i) => rd(v - resgatado[i])), 'total')
       + '</tbody></table></div>'
       + '<p class="mini" style="margin-top:8px">'
-      + (catsAplic.length ? '<b>' + esc(catsAplic.join(', ')) + '</b> é o valor enviado para a aplicação' : '')
+      + (catsAplic.length ? '<b>' + esc(catsAplic.join(', ')) + '</b> ' + (catsAplic.length > 1 ? 'são as saídas' : 'é a saída') : '')
       + (catsAplic.length && catsResg.length ? ' e ' : '')
-      + (catsResg.length ? '<b>' + esc(catsResg.join(', ')) + '</b> é o resgate' : '')
-      + '. O resultado é o enviado menos o '
-      + 'resgatado: positivo é quanto ficou aplicado no mês, negativo é quanto voltou da aplicação para '
-      + 'a conta do dia a dia.</p>'
+      + (catsResg.length ? '<b>' + esc(catsResg.join(', ')) + '</b> ' + (catsResg.length > 1 ? 'são as entradas' : 'é a entrada') : '')
+      + ' deste quadro. Nada daqui entra na receita, na despesa nem no resultado de cima. '
+      + 'O resultado é o que saiu menos o que voltou: positivo é quanto ficou aplicado no mês, '
+      + 'negativo é quanto voltou da aplicação para a conta do dia a dia.</p>'
       + '</div>')
     + '<p class="mini">A última coluna é o total dos ' + meses.length + ' meses na tela. '
     + 'Clique no valor de um mês para ver as contas dele, ou no nome da categoria — ou no total — '
