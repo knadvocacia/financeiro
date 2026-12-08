@@ -258,12 +258,31 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .solta{border:2px dashed var(--line);border-radius:10px;padding:22px 16px;text-align:center;cursor:pointer;background:var(--line2);display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
 .solta:hover,.solta.sobre{border-color:var(--brand);background:var(--surface)}
 .solta b{font-size:14px}
-/* juntar categorias: a lista de origens rola dentro do quadro para caber
-   dezenas de categorias sem empurrar o resto do modal para fora da tela */
-.gradeMover{display:grid;grid-template-columns:minmax(200px,1fr) minmax(220px,1.1fr);gap:14px}
-.listaCats{max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);padding:6px 10px;background:#fff}
-.listaCats .check{padding:3px 0}
+/* juntar categorias: a lista de origens abre em colunas, para dezenas de
+   categorias caberem numa tela sem rolagem — o destino fica à direita */
+.gradeMover{display:grid;grid-template-columns:minmax(300px,2fr) minmax(220px,1fr);gap:14px}
+.listaCats{border:1px solid var(--line);border-radius:var(--r);padding:6px 10px;background:#fff;
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:0 12px;align-content:start}
+.listaCats .check{padding:3px 0;min-width:0}
+.listaCats .check label{overflow-wrap:anywhere}
+.listaCats .mini{grid-column:1/-1}
 @media (max-width:720px){ .gradeMover{grid-template-columns:1fr} }
+/* listas de cadastro (categorias, subcategorias, praças, favorecidos) em
+   várias colunas: uma coluna só obrigava a rolar para ver o fim da lista */
+.gradeLista{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px 10px;align-items:start}
+.gradeLista .it{display:flex;gap:6px;align-items:flex-start;border:1px solid var(--line2);
+  border-radius:var(--r);padding:6px 8px;background:#fff;min-width:0}
+.gradeLista .it .txt{flex:1;min-width:0}
+.gradeLista .it .nm{font-size:13px;font-weight:600;overflow-wrap:anywhere;line-height:1.3}
+.gradeLista .it .sub{font-size:11px;color:var(--ink3);overflow-wrap:anywhere;margin-top:1px}
+.gradeLista .it .ac{display:flex;gap:1px;flex-shrink:0}
+.gradeLista .it .ac button{background:none;border:0;cursor:pointer;color:var(--ink2);font-size:14px;
+  line-height:1;padding:3px 5px;border-radius:4px}
+.gradeLista .it .ac button:hover{background:var(--line2);color:var(--ink)}
+.gradeLista .it .ac button.per:hover{color:var(--neg)}
+.gradeLista .it .ac button.cnt{font-size:11px;font-weight:600;color:var(--ink2)}
+.gradeLista .vazio{grid-column:1/-1;padding:14px}
+body.semexcluir .gradeLista .ac button.per{display:none !important}
 .grade .full{grid-column:1/-1}
 .secao-form{font-size:11px;letter-spacing:.07em;color:var(--ink3);font-weight:600;grid-column:1/-1;padding-top:6px;border-top:1px solid var(--line2);margin-top:4px;text-transform:uppercase}
 .check{display:flex;align-items:center;gap:8px;font-size:13px;padding-top:20px}
@@ -379,7 +398,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v16.1';
+const VERSAO_APP = 'v16.3';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -843,8 +862,8 @@ function descreveResposta(j){
 async function cargaPorAba(){
   // mesma lista de abas do servidor, os cadastros primeiro e o extrato no fim
   const abas = ['CONFIG','USUARIOS','PRACAS','CONTAS_BANCO','FAVORECIDOS','SUBCLASSES',
-                'SUBCATEGORIAS','CENTROS_CUSTO','COMISSIONADOS','REGRAS_COMISSAO','LANCAMENTOS','PARCELAS',
-                'CONTAS_PAGAR','CONTAS_RECEBER','COMISSOES','ANEXOS','EXTRATO'];
+                'SUBCATEGORIAS','COMISSIONADOS','REGRAS_COMISSAO','LANCAMENTOS','PARCELAS',
+                'CONTAS_PAGAR','CONTAS_RECEBER','COMISSOES','ANEXOS','EXTRATO','ARQUIVADOS'];
   const out = {};
   let vieram = 0;
   for (let i = 0; i < abas.length; i++){
@@ -959,6 +978,7 @@ const MODULOS = [
   {k:'conciliacao', t:'Conciliação bancária', i:'⇄'},
   {k:'corrente', t:'Conta corrente', i:'≡'},
   {k:'lancamentos', t:'Lançamentos', i:'▤'},
+  {k:'arquivados', t:'Arquivados e distratos', i:'⊘'},
   {g:'Contas'},
   {k:'receber', t:'Contas a receber', i:'↓'},
   {k:'recebidas', t:'Contas recebidas', i:'✓'},
@@ -1032,7 +1052,7 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'formSubclasse','formUsuario','formImportar','formImportarCP','formImportarAcordos',
   'formVincularVarios','formJuntarCreditos','escolherManual','editarAntesDeVincular',
   'marcarNaoIdentificado','painelSemDados',
-  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'addCentro'];
+  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -1132,7 +1152,8 @@ function render(){
   pintarNav();
   const f = { conciliacao:telaConciliacao, corrente:telaContaCorrente, lancamentos:telaLancamentos,
               receber:telaReceber, recebidas:telaRecebidas, pagar:telaPagar, pagas:telaPagas,
-              comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo, exec:telaExec }[ABA];
+              comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo, exec:telaExec,
+              arquivados:telaArquivados }[ABA];
   $('#tela').innerHTML = f ? f()
     : vazio('Sem abas liberadas','Peça ao administrador para liberar o acesso do seu usuário.');
 }
@@ -1196,10 +1217,12 @@ const entreDatas = (d, de, ate) => (!de || String(d||'') >= de) && (!ate || Stri
 const entreValores = (v, min, max) => (!min || n(v) >= n(min)) && (!max || n(v) <= n(max));
 const contem = (txt, termo) => !termo || String(txt||'').toLowerCase().includes(String(termo).toLowerCase());
 
+/* A busca ignora acento: "celia" acha "Célia" e "goncalves" acha "Gonçalves".
+   Vale para todos os campos de busca do sistema, que passam por aqui. */
 function casa(obj, campos, termo){
   if (!termo) return true;
-  const t = termo.toLowerCase();
-  return campos.some(c => String(obj[c]||'').toLowerCase().includes(t));
+  const t = semAcento(termo);
+  return campos.some(c => semAcento(String(obj[c]||'')).includes(t));
 }
 /* busca que também entende valores: 1000, 1.000,00 e 1000,00 encontram o mesmo */
 function casaValor(valor, termo){
@@ -1405,39 +1428,64 @@ function abrirConfig(aba){
   if (!podeVer('config')) return toast('Seu usuário não tem acesso às configurações.','erro');
   if (soLeitura()) return toast('Perfil de consulta não abre as configurações.','erro');
   CFGABA = aba || CFGABA;
+  /* "Centros de custo" saiu: quem diz a que parte do escritório a despesa
+     pertence são as praças, e dois cadastros para a mesma coisa só davam
+     margem a cadastrar nos dois lugares. A conta a pagar agora escolhe a
+     praça, guardada na mesma coluna de antes. */
   const abas = [['contas','Contas bancárias'],['favorecidos','Favorecidos'],['pracas','Praças'],
-                ['subclasses','Categorias'],['subcats','Subcategorias'],['centros','Centros de custo'],
+                ['subclasses','Categorias'],['subcats','Subcategorias'],
                 ['usuarios','Usuários'],['regras','Regras de comissão'],['geral','Geral']];
   const menu = '<div class="subtabs">' + abas.map(([k,t]) =>
     '<button class="'+(CFGABA===k?'on':'')+'" onclick="abrirConfig(\''+k+'\')">'+t+'</button>').join('') + '</div>';
-  const corpo = { contas:cfgContas, favorecidos:cfgFavorecidos, pracas:cfgPracas, usuarios:cfgUsuarios,
-                  subclasses:cfgSubclasses, subcats:cfgSubcats, centros:cfgCentros,
-                  comissionados:cfgRegras, regras:cfgRegras, geral:cfgGeral }[CFGABA]();
-  modal('Configurações', menu + corpo, '<button class="btn sec" onclick="fecharModal()">Fechar</button>', 'larga');
+  const corpo = ({ contas:cfgContas, favorecidos:cfgFavorecidos, pracas:cfgPracas, usuarios:cfgUsuarios,
+                   subclasses:cfgSubclasses, subcats:cfgSubcats,
+                   comissionados:cfgRegras, regras:cfgRegras, geral:cfgGeral }[CFGABA] || cfgContas)();
+  /* janela ampla: as listas de cadastro abrem em colunas e cabem numa tela */
+  modal('Configurações', menu + corpo, '<button class="btn sec" onclick="fecharModal()">Fechar</button>', 'ampla');
 }
 function tabelaSimples(cols, linhas){
   return '<div class="tw"><table><thead><tr>' + cols.map(c => '<th'+(c.num?' class="num"':'')+'>'+esc(c.t)+'</th>').join('')
     + '</tr></thead><tbody>' + linhas + '</tbody></table></div>';
 }
+/* Lista de cadastro em várias colunas. As tabelas de uma coluna só obrigavam
+   a rolar a janela para ver o fim da lista de categorias, de subcategorias ou
+   de praças; aqui dezenas de itens cabem numa tela. Cada item traz o nome, uma
+   linha menor de detalhe e botões de ícone. */
+function listaGrade(itens, vazio2){
+  if (!itens.length) return '<div class="gradeLista"><p class="vazio">'+vazio2+'</p></div>';
+  return '<div class="gradeLista">' + itens.map(i =>
+    '<div class="it"><div class="txt"><div class="nm">'+i.nome+'</div>'
+    + (i.sub ? '<div class="sub">'+i.sub+'</div>' : '')
+    + '</div>' + (i.acoes ? '<div class="ac">'+i.acoes+'</div>' : '') + '</div>').join('')
+    + '</div>';
+}
+/* botão de ícone das listas; o título diz o que faz, já que o ícone é curto */
+const btnIco = (ico, titulo, acao, cls) => '<button type="button" class="'+(cls||'')
+  + '" title="'+esc(titulo)+'" onclick="'+acao+'">'+ico+'</button>';
+/* um texto como argumento dentro de onclick="…('aqui')": a barra e a apóstrofo
+   são escapadas antes do esc, senão um nome com apóstrofo quebra o atributo */
+const jsArg = s => esc(String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"));
 
 /* Favorecidos */
 function cfgFavorecidos(){
   const L = (DB.FAVORECIDOS||[]).slice().sort((a,b) => String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  const linhas = L.length ? L.map(f => {
+  const itens = L.map(f => {
     const contas = (DB.CONTAS_PAGAR||[]).filter(c => c.FAVORECIDO === f.NOME);
     const emAberto = contas.filter(c => c.STATUS !== 'Pago').length;
-    return '<tr><td><b>'+esc(f.NOME)+'</b></td><td>'+esc(f.DOC||'—')+'</td><td>'+esc(f.CATEGORIA||'—')+'</td>'
-      + '<td class="num">' + (contas.length
-          ? '<button class="btn sm sec" title="Ver os lançamentos deste favorecido" onclick="contasDoFavorecido(\''+esc(f.NOME).replace(/'/g,"\\'")+'\')">'
-            + contas.length + (emAberto ? ' <span class="mini">('+emAberto+' em aberto)</span>' : '') + '</button>'
-          : '<span class="mini">0</span>') + '</td>'
-      + '<td><span class="tag '+(f.ATIVO==='NAO'?'t-neutro':'t-ok')+'">'+(f.ATIVO==='NAO'?'Inativo':'Ativo')+'</span></td>'
-      + '<td style="text-align:right;white-space:nowrap"><button class="btn sm sec" onclick="formFavorecido(\''+f.ID+'\')">Editar</button> '
-      + '<button class="btn sm per" onclick="apagarReg(\'FAVORECIDOS\',\''+f.ID+'\',\''+esc(f.NOME)+'\',\'favorecidos\')">Excluir</button></td></tr>';
-  }).join('')
-    : '<tr><td colspan="6" class="vazio">Nenhum favorecido. Eles aparecem como sugestão enquanto você digita o nome em contas a pagar.</td></tr>';
-  return '<div style="display:flex;margin-bottom:12px"><button class="btn" onclick="formFavorecido()">Novo favorecido</button></div>'
-    + tabelaSimples([{t:'Nome'},{t:'CPF / CNPJ'},{t:'Categoria padrão'},{t:'Contas',num:1},{t:'Situação'},{t:''}], linhas);
+    const det = [f.DOC || '', f.CATEGORIA || '', f.ATIVO === 'NAO' ? 'inativo' : '']
+      .filter(Boolean).map(esc).join(' · ');
+    return { nome: esc(f.NOME), sub: det,
+      acoes: (contas.length
+          ? btnIco(contas.length, contas.length + ' conta(s)' + (emAberto ? ', ' + emAberto + ' em aberto' : '')
+              + ' — ver os lançamentos', 'contasDoFavorecido(\''+jsArg(f.NOME)+'\')', 'cnt')
+          : '')
+        + btnIco('✎','Editar','formFavorecido(\''+f.ID+'\')')
+        + btnIco('✕','Excluir','apagarReg(\'FAVORECIDOS\',\''+f.ID+'\',\''+jsArg(f.NOME)+'\',\'favorecidos\')','per') };
+  });
+  return '<div style="display:flex;margin-bottom:12px;align-items:center;gap:10px">'
+    + '<button class="btn" onclick="formFavorecido()">Novo favorecido</button>'
+    + '<span class="mini">' + L.length + ' cadastrado(s). O número é quantas contas o favorecido tem.</span></div>'
+    + listaGrade(itens, 'Nenhum favorecido. Eles aparecem como sugestão enquanto você digita o nome em contas a pagar.');
 }
 /* todos os lançamentos de um favorecido */
 function contasDoFavorecido(nome){
@@ -1553,19 +1601,23 @@ function faltaSubcat(cat, sub){
   const L = subcatsDe(c);
   return L.length ? 'A categoria "' + c + '" exige subcategoria. Escolha uma: ' + L.join(', ') + '.' : '';
 }
-/* Centro de custo: a que parte do escritório a despesa pertence. Vem da
-   planilha de contas a pagar e, como categoria e subcategoria, só o master
+/* Centro de custo: a que parte do escritório a despesa pertence. Quem faz esse
+   papel aqui é a praça — havia dois cadastros para a mesma coisa, e o de
+   centros de custo saiu. A coluna gravada na conta a pagar continua a mesma
+   (CENTRO_CUSTO), e a planilha segue importando a coluna "centro de custo";
+   o que mudou é que a lista oferecida vem das praças. Como praça, só o master
    cria — inclusive importando. */
-const centrosCusto = () => (DB.CENTROS_CUSTO||[])
+const centrosCusto = () => (DB.PRACAS||[])
   .filter(c => String(c.ATIVO||'SIM').toUpperCase() !== 'NAO')
   .map(c => c.NOME)
+  .filter(Boolean)
   .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
 const ehCentroConhecido = nome => !String(nome||'').trim()
-  || (DB.CENTROS_CUSTO||[]).some(c => chaveCat(c.NOME) === chaveCat(nome));
+  || (DB.PRACAS||[]).some(c => chaveCat(c.NOME) === chaveCat(nome));
 function garantirCentro(nome){
   const nm = tit(nome);
   if (!nm || ehCentroConhecido(nm) || !ehMaster()) return null;
-  return {aba:'CENTROS_CUSTO', registro:{ID:uid('cc'), NOME:nm, ATIVO:'SIM'}};
+  return {aba:'PRACAS', registro:{ID:uid('pr'), NOME:nm, UF:'', ATIVO:'SIM'}};
 }
 const subcatsDe = categoria => (DB.SUBCATEGORIAS||[])
   .filter(s => s.CATEGORIA === categoria && s.ATIVO !== 'NAO')
@@ -1577,12 +1629,12 @@ function cfgSubcats(){
   const L = (DB.SUBCATEGORIAS||[]).slice()
     .sort((a,b) => String(a.CATEGORIA).localeCompare(String(b.CATEGORIA),'pt-BR')
                 || String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  const linhas = L.length ? L.map(s =>
-    '<tr><td>'+esc(s.CATEGORIA)+'</td><td><b>'+esc(s.NOME)+'</b></td>'
-    + '<td style="text-align:right;white-space:nowrap">'
-    + '<button class="btn sm sec" onclick="formSubcat(\''+s.ID+'\')">Editar</button> '
-    + '<button class="btn sm per" onclick="apagarReg(\'SUBCATEGORIAS\',\''+s.ID+'\',\''+esc(s.NOME)+'\',\'subcats\')">Excluir</button></td></tr>').join('')
-    : '<tr><td colspan="3" class="vazio">Nenhuma subcategoria. Elas aparecem para escolher assim que a categoria correspondente for selecionada num lançamento.</td></tr>';
+  const itens = L.map(s => ({
+    nome: esc(s.NOME),
+    sub: esc(s.CATEGORIA) + (s.ATIVO === 'NAO' ? ' · inativa' : ''),
+    acoes: btnIco('✎','Editar','formSubcat(\''+s.ID+'\')')
+      + btnIco('✕','Excluir','apagarReg(\'SUBCATEGORIAS\',\''+s.ID+'\',\''+jsArg(s.NOME)+'\',\'subcats\')','per')
+  }));
   return (!ehMaster() ? avisoSoMaster('subcategorias') : cats.length
     ? '<div class="grade" style="margin-bottom:12px;align-items:end">'
       + sel('novaSubcatCat','Categoria', cats.map(c => [c,c]), FILTROS.ultCatSubcat || '')
@@ -1590,7 +1642,9 @@ function cfgSubcats(){
         + '<input id="novaSubcatNome" placeholder="Ex.: Honorários de parecer"></div>'
       + '<div><button class="btn" onclick="addSubcat()">Adicionar</button></div></div>'
     : '<p class="mini" style="margin-bottom:12px">Cadastre categorias antes de criar subcategorias.</p>')
-    + tabelaSimples([{t:'Categoria'},{t:'Subcategoria'},{t:''}], linhas);
+    + '<p class="mini" style="margin-bottom:10px">' + L.length + ' subcategoria(s). '
+    + 'A linha menor é a categoria a que ela pertence.</p>'
+    + listaGrade(itens, 'Nenhuma subcategoria. Elas aparecem para escolher assim que a categoria correspondente for selecionada num lançamento.');
 }
 async function addSubcat(){
   if (bloqueiaNaoMaster('subcategorias')) return;
@@ -1718,7 +1772,8 @@ const ABAS_SISTEMA = [
   ['conciliacao','Conciliação bancária'], ['corrente','Conta corrente'], ['lancamentos','Lançamentos'],
   ['receber','Contas a receber'], ['recebidas','Contas recebidas'], ['pagar','Contas a pagar'],
   ['pagas','Contas pagas'], ['comissoes','Comissões'], ['painel','Painel e DRE'], ['resumo','Resumo'],
-  ['config','Configurações'], ['conferencia','Conferência com a nuvem'], ['exec','EXEC']
+  ['config','Configurações'], ['conferencia','Conferência com a nuvem'], ['exec','EXEC'],
+  ['arquivados','Arquivados e distratos']
 ];
 const abasDoUsuario = u => String((u && u.ABAS) || '').toUpperCase() === 'TODAS' ? ABAS_SISTEMA.map(a => a[0])
   : String((u && u.ABAS) || '').split('|').filter(Boolean);
@@ -1757,7 +1812,7 @@ function formUsuario(id){
       + '</select></div>'
     + '<p class="mini full" style="margin:-6px 0 4px"><b>ADMIN</b> e <b>FINANCEIRO</b> fazem tudo nas abas '
     + 'liberadas. <b>SÓCIO</b> lança e edita, mas não exclui nada — nem cadastro, nem anexo, nem desfaz '
-    + 'conciliação. <b>CONSULTA</b> só olha. Criar categoria, subcategoria, praça e centro de custo é '
+    + 'conciliação. <b>CONSULTA</b> só olha. Criar categoria, subcategoria e praça é '
     + 'só do master.</p>'
     + '<div class="campo full"><label for="usSenha">'+(id?'Nova senha (em branco mantém a atual)':'Senha')+'</label>'
       + '<input id="usSenha" type="password" autocomplete="new-password"></div>'
@@ -1924,25 +1979,72 @@ function opcoesCategorias(tipo, atual, vazio){
   if (atual && !out.some(o => o[0] === atual)) out.push([atual, atual + ' (fora do cadastro)']);
   return out;
 }
+/* Quantos registros ainda apontam para o nome de uma categoria. Enquanto
+   houver um, a categoria continua abrindo linha no DRE mesmo apagada do
+   cadastro — é por isso que só se apaga quem está em zero. */
+function usosDaCategoria(nome){
+  const ig = x => mesmaCategoria(x, nome);
+  return (DB.LANCAMENTOS||[]).filter(l => ig(l.SUBCLASSE)).length
+    + (DB.CONTAS_RECEBER||[]).filter(c => ig(c.CATEGORIA)).length
+    + (DB.CONTAS_PAGAR||[]).filter(c => ig(c.CATEGORIA)).length
+    + (DB.REGRAS_COMISSAO||[]).filter(r => ig(r.SUBCLASSE)).length
+    + (DB.SUBCATEGORIAS||[]).filter(s => ig(s.CATEGORIA)).length;
+}
+/* Nomes de categoria que aparecem nos registros mas não estão no cadastro:
+   foram apagados com lançamento dentro e seguem com linha no DRE. Aparecem
+   aqui e na lista do Juntar categorias para poderem ser agrupados. */
+function catsOrfas(){
+  const vistas = new Map();
+  const anota = (nome, tipo) => {
+    const nm = String(nome||'').trim();
+    if (!nm || nm === 'Repasse a cliente' || nm === 'Sucumbência') return;
+    if ((DB.SUBCLASSES||[]).some(c => mesmaCategoria(c.NOME, nm))) return;
+    if (!vistas.has(chaveCat(nm))) vistas.set(chaveCat(nm), {nome:nm, tipo:tipo});
+  };
+  (DB.LANCAMENTOS||[]).forEach(l => anota(l.SUBCLASSE, 'C'));
+  (DB.CONTAS_RECEBER||[]).forEach(c => anota(c.CATEGORIA, 'C'));
+  (DB.CONTAS_PAGAR||[]).forEach(c => anota(c.CATEGORIA, 'D'));
+  return [...vistas.values()].sort((a,b) => String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+}
+/* Excluir categoria: só sai do cadastro quem não tem nenhum registro, porque
+   apagar uma categoria com lançamento dentro não a tira do DRE — o nome
+   continua gravado em cada registro e a linha volta pelos dados. Com registro,
+   o caminho é agrupar em outra, que move tudo e apaga no fim. */
+async function apagarCategoria(id, nome){
+  if (bloqueiaExclusao()) return;
+  const u = usosDaCategoria(nome);
+  if (u){
+    toast('"' + nome + '" tem ' + u + ' registro(s) e continuaria aparecendo no DRE. '
+      + 'Passe tudo para outra categoria: a vazia é apagada no fim.', 'erro');
+    return verificarMoverCategoria([nome]);
+  }
+  if (!confirm('Excluir a categoria "' + nome + '"? Ela não tem nenhum registro e sai também do DRE.')) return;
+  carregandoOn('Excluindo…');
+  try{ await excluir('SUBCLASSES', id); toast('Categoria excluída — sai do DRE também.','ok');
+       abrirConfig('subclasses'); render(); }
+  catch(e){ toast(e.message,'erro'); } finally{ carregandoOff(); }
+}
 function cfgSubclasses(){
   const L = (DB.SUBCLASSES||[]).slice().sort((a,b) =>
     (ehDebitoCat(a) - ehDebitoCat(b)) || String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  const linhas = L.length ? L.map(s =>
-    '<tr><td><b>'+esc(s.NOME)+'</b></td>'
-    + '<td><span class="tag '+(ehDebitoCat(s)?'t-ni':'t-ok')+'">'+(ehDebitoCat(s)?'Débito':'Crédito')+'</span>'
-    + (String(s.RATEIO||'').toUpperCase() === 'SIM' ? ' <span class="tag t-pend">divide com o cliente</span>' : '')
-    + (String(s.ACORDO||'').toUpperCase() === 'SIM' ? ' <span class="tag t-pend">acordo parcelado</span>' : '')
-    + (String(s.CPC||'').toUpperCase() === 'SIM' ? ' <span class="tag t-pend">acordo CPC</span>' : '')
-    + (String(s.GRUPO||'').trim() ? ' <span class="tag t-neutro">'+esc(s.GRUPO)+'</span>' : '')+'</td>'
-    + '<td style="text-align:right;white-space:nowrap">'
-    + '<button class="btn sm sec" onclick="formSubclasse(\''+s.ID+'\')">Editar</button> '
-    /* agrupar estava só em Geral, longe de onde se olha a lista de categorias;
-       daqui já abre com esta marcada para passar tudo a outra */
-    + (ehMaster()
-       ? '<button class="btn sm sec" onclick="verificarMoverCategoria([\''+esc(s.NOME)+'\'])">Agrupar</button> '
-       : '')
-    + '<button class="btn sm per" onclick="apagarReg(\'SUBCLASSES\',\''+s.ID+'\',\''+esc(s.NOME)+'\',\'subclasses\')">Excluir</button></td></tr>').join('')
-    : '<tr><td colspan="3" class="vazio">Nenhuma categoria cadastrada.</td></tr>';
+  const itens = L.map(s => {
+    const marcas = [ehDebitoCat(s) ? 'débito' : 'crédito']
+      .concat(String(s.RATEIO||'').toUpperCase() === 'SIM' ? ['divide com o cliente'] : [])
+      .concat(String(s.ACORDO||'').toUpperCase() === 'SIM' ? ['acordo parcelado'] : [])
+      .concat(String(s.CPC||'').toUpperCase() === 'SIM' ? ['acordo CPC'] : [])
+      .concat(String(s.GRUPO||'').trim() ? [s.GRUPO] : []);
+    const u = usosDaCategoria(s.NOME);
+    return { nome: esc(s.NOME),
+      sub: esc(marcas.join(' · ')) + (u ? ' · <b>' + u + '</b> registro(s)' : ' · sem registros'),
+      /* agrupar estava só em Geral, longe de onde se olha a lista de
+         categorias; daqui já abre com esta marcada para passar tudo a outra */
+      acoes: btnIco('✎','Editar','formSubclasse(\''+s.ID+'\')')
+        + (ehMaster() ? btnIco('⇉','Agrupar em outra categoria',
+            'verificarMoverCategoria([\''+jsArg(s.NOME)+'\'])') : '')
+        + btnIco('✕', u ? 'Tem registros — agrupe em outra categoria' : 'Excluir',
+            'apagarCategoria(\''+s.ID+'\',\''+jsArg(s.NOME)+'\')', 'per') };
+  });
+  const orfas = catsOrfas();
   return (ehMaster()
     ? '<div style="display:flex;gap:8px;margin-bottom:8px;align-items:flex-end;flex-wrap:wrap">'
       + '<div class="campo" style="flex:1;min-width:180px;margin:0"><label>Nova categoria</label><input id="novaSub" placeholder="Ex.: Acordo trabalhista"></div>'
@@ -1955,9 +2057,21 @@ function cfgSubclasses(){
          + '<span class="mini" style="margin-left:8px">Passa tudo de uma ou mais categorias para outra '
          + 'e apaga as que ficarem vazias.</span></div>'
        : '')
-    + '<p class="mini" style="margin-bottom:12px">As de <b>crédito</b> aparecem nos lançamentos, nos recebimentos e nas regras de comissão. '
-    + 'As de <b>débito</b> aparecem ao lançar uma conta a pagar. Marque em Editar as que <b>dividem com o cliente</b>.</p>'
-    + tabelaSimples([{t:'Categoria'},{t:'Tipo'},{t:''}], linhas);
+    + '<p class="mini" style="margin-bottom:10px">As de <b>crédito</b> aparecem nos lançamentos, nos recebimentos e nas regras de comissão. '
+    + 'As de <b>débito</b> aparecem ao lançar uma conta a pagar. Marque em Editar as que <b>dividem com o cliente</b>. '
+    + L.length + ' categoria(s) cadastrada(s).</p>'
+    + listaGrade(itens, 'Nenhuma categoria cadastrada.')
+    + (orfas.length
+       ? '<p class="mini" style="margin:14px 0 6px"><b>Fora do cadastro</b> — '
+         + orfas.length + ' nome(s) que não está(ão) mais cadastrado(s) mas ainda tem(êm) registros, '
+         + 'e por isso continua(m) com linha no DRE. Agrupe em outra categoria para sair de vez.</p>'
+         + listaGrade(orfas.map(o => ({
+             nome: esc(o.nome),
+             sub: 'fora do cadastro · <b>' + usosDaCategoria(o.nome) + '</b> registro(s)',
+             acoes: ehMaster() ? btnIco('⇉','Agrupar em outra categoria',
+               'verificarMoverCategoria([\''+jsArg(o.nome)+'\'])') : ''
+           })), '')
+       : '');
 }
 async function addSubclasse(){
   if (bloqueiaNaoMaster('categorias')) return;
@@ -2009,52 +2123,27 @@ async function gravarSubclasse(id, antigo){
   catch(e){ toast(e.message,'erro'); } finally{ carregandoOff(); }
 }
 
-/* Praças */
-function cfgCentros(){
-  const L = (DB.CENTROS_CUSTO||[]).slice()
+/* Praças — também são o centro de custo das contas a pagar */
+function cfgPracas(){
+  const L = (DB.PRACAS||[]).slice()
     .sort((a,b) => String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
   const usos = nome => (DB.CONTAS_PAGAR||[]).filter(c => chaveCat(c.CENTRO_CUSTO) === chaveCat(nome)).length;
-  const linhas = L.length ? L.map(c =>
-    '<tr><td><b>'+esc(c.NOME)+'</b></td>'
-    + '<td><span class="tag '+(String(c.ATIVO||'SIM').toUpperCase()==='NAO'?'t-neutro':'t-ok')+'">'
-      + (String(c.ATIVO||'SIM').toUpperCase()==='NAO'?'Inativo':'Ativo')+'</span></td>'
-    + '<td class="num">'+usos(c.NOME)+'</td>'
-    + '<td style="text-align:right;white-space:nowrap">'
-    + (ehMaster()
-       ? '<button class="btn sm per" onclick="apagarReg(\'CENTROS_CUSTO\',\''+c.ID+'\',\''
-         + esc(c.NOME)+'\',\'centros\')">Excluir</button>' : '')
-    + '</td></tr>').join('')
-    : '<tr><td colspan="4" class="vazio">Nenhum centro de custo cadastrado. '
-      + 'Eles aparecem na conta a pagar e na importação de planilha.</td></tr>';
-  return (ehMaster()
-      ? '<div style="display:flex;gap:8px;margin-bottom:8px;align-items:flex-end;flex-wrap:wrap">'
-        + '<div class="campo" style="flex:1;min-width:200px;margin:0"><label for="novoCentro">Novo centro de custo</label>'
-          + '<input id="novoCentro" placeholder="Ex.: Administrativo"></div>'
-        + '<button class="btn" onclick="addCentro()">Adicionar</button></div>'
-      : avisoSoMaster('centros de custo'))
-    + '<p class="mini" style="margin-bottom:12px">O centro de custo diz a que parte do escritório a despesa '
-    + 'pertence. É preenchido na conta a pagar e vem também na coluna "centro de custo" da planilha.</p>'
-    + tabelaSimples([{t:'Centro de custo'},{t:'Situação'},{t:'Contas', num:true},{t:''}], linhas);
-}
-async function addCentro(){
-  if (bloqueiaNaoMaster('centros de custo')) return;
-  const nome = tit(val('novoCentro'));
-  if (!nome) return toast('Informe o nome do centro de custo.','erro');
-  if (!ehCentroConhecido(nome)) await salvar('CENTROS_CUSTO', {ID:'', NOME:nome, ATIVO:'SIM'});
-  else toast('Esse centro de custo já existe.','erro');
-}
-function cfgPracas(){
-  const L = (DB.PRACAS||[]);
-  const linhas = L.length ? L.map(f =>
-    '<tr><td><b>'+esc(f.NOME)+'</b></td><td>'+esc(f.UF||'—')+'</td>'
-    + '<td><span class="tag '+(f.ATIVO==='NAO'?'t-neutro':'t-ok')+'">'+(f.ATIVO==='NAO'?'Inativa':'Ativa')+'</span></td>'
-    + '<td style="text-align:right;white-space:nowrap"><button class="btn sm sec" onclick="formPraca(\''+f.ID+'\')">Editar</button> '
-    + '<button class="btn sm per" onclick="apagarReg(\'PRACAS\',\''+f.ID+'\',\''+esc(f.NOME)+'\',\'pracas\')">Excluir</button></td></tr>').join('')
-    : '<tr><td colspan="4" class="vazio">Nenhuma praça cadastrada. Só as praças daqui aparecem na hora de lançar um acordo.</td></tr>';
+  const itens = L.map(f => {
+    const u = usos(f.NOME);
+    return { nome: esc(f.NOME),
+      sub: [f.UF || '', f.ATIVO === 'NAO' ? 'inativa' : '', u ? u + ' conta(s)' : '']
+        .filter(Boolean).map(esc).join(' · '),
+      acoes: btnIco('✎','Editar','formPraca(\''+f.ID+'\')')
+        + btnIco('✕','Excluir','apagarReg(\'PRACAS\',\''+f.ID+'\',\''+jsArg(f.NOME)+'\',\'pracas\')','per') };
+  });
   return (ehMaster()
       ? '<div style="display:flex;margin-bottom:12px"><button class="btn" onclick="formPraca()">Nova praça</button></div>'
       : avisoSoMaster('praças'))
-    + tabelaSimples([{t:'Praça'},{t:'UF'},{t:'Situação'},{t:''}], linhas);
+    + '<p class="mini" style="margin-bottom:10px">' + L.length + ' praça(s). '
+    + 'As praças aparecem ao lançar um acordo e também são o <b>centro de custo</b> das contas a pagar — '
+    + 'é o que diz a que parte do escritório a despesa pertence, e o que a planilha importa '
+    + 'na coluna "centro de custo".</p>'
+    + listaGrade(itens, 'Nenhuma praça cadastrada. Só as praças daqui aparecem na hora de lançar um acordo.');
 }
 function formPraca(id){
   if (!id && bloqueiaNaoMaster('praças')) return;
@@ -2503,6 +2592,116 @@ function telaLancamentos(){
     + rodapeTotal(L.length, 'Total dos acordos', comData ? 4 : 3,
         [somaCampo(L,'VALOR_TOTAL'), somaCampo(L,'SUCUMBENCIA')], 3)
     + '</table></div></div>';
+}
+
+/* ══════════════════ ARQUIVADOS E DISTRATOS ══════════════════
+   Registro dos processos que saíram: arquivado (acabou no tribunal) ou distrato
+   (o cliente desfez o contrato). Não é dinheiro, é memória: serve para saber
+   depois por que uma pasta não está mais em andamento, sem precisar procurar na
+   pasta física. Fica fora do DRE e de qualquer total financeiro. */
+const TIPOS_ARQ = ['Arquivado','Distrato'];
+const pracasAtivas = () => (DB.PRACAS||[]).filter(p => String(p.ATIVO||'SIM').toUpperCase() !== 'NAO')
+  .map(p => p.NOME).filter(Boolean).sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
+function dadosArquivados(){
+  const t = FILTROS.busca, fTipo = FILTROS.arqTipo || '', fPra = FILTROS.arqPra || '',
+        de = FILTROS.arqDe || '', ate = FILTROS.arqAte || '';
+  const L = (DB.ARQUIVADOS||[])
+    .filter(r => casa(r, ['PASTA','CLIENTE','PRACA','OBS'], t))
+    .filter(r => (!fTipo || r.TIPO === fTipo) && (!fPra || r.PRACA === fPra))
+    .filter(r => entreDatas(r.DATA, de, ate))
+    .sort((a,b) => String(b.DATA||'').localeCompare(String(a.DATA||''))
+                || String(a.PASTA||'').localeCompare(String(b.PASTA||'')));
+  return {L,
+    arquivados: L.filter(r => r.TIPO === 'Arquivado').length,
+    distratos:  L.filter(r => r.TIPO === 'Distrato').length,
+    todos: (DB.ARQUIVADOS||[]).length};
+}
+function telaArquivados(){
+  const d = dadosArquivados();
+  const pracas = pracasAtivas();
+  const linhas = d.L.length ? d.L.map(r =>
+    '<tr><td>'+(r.DATA ? dataBR(r.DATA) : '—')+'</td>'
+    + '<td><span class="tag '+(r.TIPO === 'Distrato' ? 't-pend' : 't-neutro')+'">'
+      + esc(r.TIPO||'—')+'</span></td>'
+    + '<td>'+pastaCliente(r.PASTA, r.CLIENTE)+'</td>'
+    + '<td>'+esc(r.PRACA||'—')+'</td>'
+    + '<td>'+(r.OBS ? esc(r.OBS) : '<span class="mini">—</span>')+'</td>'
+    + '<td style="text-align:right;white-space:nowrap">'
+    + (soLeitura() ? ''
+       : '<button class="btn sm sec" onclick="formArquivado(\''+r.ID+'\')">Editar</button> ')
+    + (podeExcluir()
+       ? '<button class="btn sm per" onclick="apagarReg(\'ARQUIVADOS\',\''+r.ID+'\',\''
+         + esc((r.PASTA||'') + ' · ' + (r.CLIENTE||'')) + '\')">Excluir</button>' : '')
+    + seloAutoria(r) + '</td></tr>').join('')
+    : '<tr><td colspan="6">' + vazio(
+        d.todos ? 'Nada com estes filtros' : 'Nenhum processo arquivado ou distratado',
+        d.todos ? 'Tente outra busca ou limpe os filtros.'
+                : 'Use o botão "Lançar arquivado ou distrato" para registrar o primeiro.') + '</td></tr>';
+
+  return cabec('Arquivados e distratos',
+      'Processos que saíram de andamento — arquivados pelo tribunal ou distratados pelo cliente',
+      (soLeitura() ? '' : '<button class="btn" onclick="formArquivado()">Lançar arquivado ou distrato</button>')
+      + '<button class="btn sec" onclick="exportarArquivados()">Baixar planilha</button>')
+    + '<div class="kpis">'
+    + kpi('Registros', d.L.length, 'com os filtros atuais', 'd')
+    + kpi('Arquivados', d.arquivados, 'encerrados no tribunal', 'b')
+    + kpi('Distratos', d.distratos, 'contrato desfeito pelo cliente', 'a')
+    + '</div>'
+    + '<div class="filtros">' + campoBusca('Pasta, cliente, praça, observação…')
+    + sel('arqTipo','Tipo', [['','Todos']].concat(TIPOS_ARQ.map(x => [x,x])), FILTROS.arqTipo||'', '',
+        'onchange="setF(\'arqTipo\',this.value)"')
+    + sel('arqPra','Praça', [['','Todas']].concat(pracas.map(x => [x,x])), FILTROS.arqPra||'', '',
+        'onchange="setF(\'arqPra\',this.value)"')
+    + inp('arqDe','Período de', FILTROS.arqDe||'', '', 'date', 'onchange="setF(\'arqDe\',this.value)"')
+    + inp('arqAte','até', FILTROS.arqAte||'', '', 'date', 'onchange="setF(\'arqAte\',this.value)"')
+    + '<div class="campo limpar"><label>&nbsp;</label>'
+      + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
+    + '</div>'
+    /* sem rodapé de total: aqui não há valor para somar, e a contagem já está
+       no cartão de cima */
+    + '<div class="tw"><table><thead><tr><th>Data</th><th>Tipo</th><th>Pasta / cliente</th>'
+    + '<th>Praça</th><th>Observação</th><th></th></tr></thead><tbody>'+linhas+'</tbody></table></div>';
+}
+function formArquivado(id){
+  if (bloqueiaConsulta()) return;
+  const r = (DB.ARQUIVADOS||[]).find(x => x.ID === id) || {};
+  const pracas = pracasAtivas();
+  modal(id ? 'Editar registro' : 'Lançar arquivado ou distrato',
+    '<div class="grade">'
+    + sel('aqTipo','Tipo', TIPOS_ARQ.map(x => [x,x]), r.TIPO || 'Arquivado')
+    + inp('aqData','Data', r.DATA || hoje(), '', 'date')
+    + inp('aqPasta','Pasta', r.PASTA || '')
+    + inp('aqCliente','Cliente', r.CLIENTE || '', 'full')
+    + sel('aqPraca','Praça', [['','— nenhuma —']].concat(
+        pracas.concat(r.PRACA && pracas.indexOf(r.PRACA) < 0 ? [r.PRACA] : []).map(x => [x,x])),
+        r.PRACA || '')
+    + '<div class="campo full"><label for="aqObs">Observação</label>'
+      + '<textarea id="aqObs" rows="2" placeholder="motivo, nº do processo, o que ficou pendente…">'
+      + esc(r.OBS||'') + '</textarea></div>'
+    + '</div>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" onclick="gravarArquivado(\'' + (id||'') + '\')">Salvar</button>',
+    'estreita');
+}
+async function gravarArquivado(id){
+  if (bloqueiaConsulta()) return;
+  const cliente = tit(val('aqCliente')), pasta = tit(val('aqPasta'));
+  if (!cliente && !pasta) return toast('Informe ao menos a pasta ou o cliente.','erro');
+  const reg = {ID:id||'', TIPO:val('aqTipo') || 'Arquivado', PASTA:pasta, CLIENTE:cliente,
+               PRACA:val('aqPraca'), DATA:val('aqData') || hoje(), OBS:val('aqObs')};
+  fecharModal();
+  carregandoOn('Salvando…');
+  try{ await salvar('ARQUIVADOS', reg); toast(id ? 'Registro atualizado.' : 'Registro lançado.','ok'); }
+  catch(e){ toast(e.message,'erro'); } finally{ carregandoOff(); }
+}
+function exportarArquivados(){
+  const d = dadosArquivados();
+  if (!d.L.length) return toast('Nada para exportar com estes filtros.','erro');
+  baixarExcel('arquivados-distratos',
+    ['Data','Tipo','Pasta','Cliente','Praça','Observação','Lançado por','Lançado em'],
+    d.L.map(r => [dataBR(r.DATA), r.TIPO||'', r.PASTA||'', r.CLIENTE||'', r.PRACA||'',
+                  r.OBS||'', r.CRIADO_POR||'', r.CRIADO_EM||'']),
+    'Arquivados e distratos');
 }
 
 /* ══════════════════ EXEC ══════════════════
@@ -6077,7 +6276,7 @@ function formImportarCP(){
     + '<input type="file" id="icpArq" accept=".xlsx,.xls,.csv,.txt" style="display:none" '
     + 'onchange="lerArquivoCP(this)">'
     + '<p class="mini">Colunas reconhecidas, <b>em qualquer ordem</b> e <b>nenhuma obrigatória</b>: '
-    + 'vencimento, nome (favorecido), descrição, categoria, centro de custo, valor e NF. '
+    + 'vencimento, nome (favorecido), descrição, categoria, centro de custo (a praça), valor e NF. '
     + 'A primeira linha deve ser o cabeçalho. Todas as linhas são importadas — nada é descartado por parecer '
     + 'repetido, então reimportar o mesmo arquivo lança as contas de novo.</p>'
     + '<div id="icpPrevia"></div>',
@@ -6115,7 +6314,7 @@ function mapaColunasCP(rows){
     ['venc',  ['vencimento','vence','data de venc','data']],
     ['valor', ['valor','montante','r$','total']],
     ['fav',   ['favorecido','fornecedor','beneficiario','credor','pagar a','nome']],
-    ['cc',    ['centro de custo','centro custo','centrodecusto','centro','c custo','cc']],
+    ['cc',    ['centro de custo','centro custo','centrodecusto','centro','c custo','cc','praca','praça']],
     ['cat',   ['categoria','classificacao','classe','tipo','conta']],
     ['nf',    ['nota fiscal','nota','nf','documento','doc']],
     ['desc',  ['descricao','historico','discriminacao']],
@@ -6194,7 +6393,7 @@ function previaImportCP(linhas){
     + ((IMPCP_NOVAS.cats.length || IMPCP_NOVAS.centros.length) && !ehMaster()
         ? '<div class="erro">A planilha traz '
           + [IMPCP_NOVAS.cats.length ? IMPCP_NOVAS.cats.length + ' categoria(s) (' + esc(IMPCP_NOVAS.cats.join(', ')) + ')' : '',
-             IMPCP_NOVAS.centros.length ? IMPCP_NOVAS.centros.length + ' centro(s) de custo (' + esc(IMPCP_NOVAS.centros.join(', ')) + ')' : '']
+             IMPCP_NOVAS.centros.length ? IMPCP_NOVAS.centros.length + ' praça(s) / centro(s) de custo (' + esc(IMPCP_NOVAS.centros.join(', ')) + ')' : '']
             .filter(Boolean).join(' e ')
           + ' que não existem no sistema. Só o usuário master cria esses cadastros, '
           + 'então a importação fica parada: corrija os nomes na planilha para os que já existem, '
@@ -6229,13 +6428,13 @@ async function confirmarImportCP(){
   if (!IMPCP.length) return;
   // importar criando categoria nova é a porta dos fundos do cadastro
   if (IMPCP_NOVAS.cats.length && bloqueiaNaoMaster('categorias')) return;
-  if (IMPCP_NOVAS.centros.length && bloqueiaNaoMaster('centros de custo')) return;
+  if (IMPCP_NOVAS.centros.length && bloqueiaNaoMaster('praças')) return;
   carregandoOn('Importando '+IMPCP.length+' contas…');
   try{
     const lote = [];
     IMPCP_NOVAS.cats.forEach(nome => lote.push({aba:'SUBCLASSES', registro:{ID:uid('sc'), NOME:nome, TIPO:'Débito', RATEIO:''}}));
     IMPCP_NOVAS.favs.forEach(nome => lote.push({aba:'FAVORECIDOS', registro:{ID:uid('fv'), NOME:nome, DOC:'', CATEGORIA:'', ATIVO:'SIM'}}));
-    IMPCP_NOVAS.centros.forEach(nome => lote.push({aba:'CENTROS_CUSTO', registro:{ID:uid('cc'), NOME:nome, ATIVO:'SIM'}}));
+    IMPCP_NOVAS.centros.forEach(nome => lote.push({aba:'PRACAS', registro:{ID:uid('pr'), NOME:nome, UF:'', ATIVO:'SIM'}}));
     IMPCP.forEach(l => lote.push({aba:'CONTAS_PAGAR', registro:{
       ID:uid('cp'), DESCRICAO:l.DESCRICAO, FAVORECIDO:l.FAVORECIDO, CATEGORIA:l.CATEGORIA,
       VENCIMENTO:proximoDiaUtil(l.VENCIMENTO || hoje()), VALOR:l.VALOR, STATUS:'Em aberto', DATA_PGTO:'',
@@ -7737,12 +7936,19 @@ function telaPagar(){
     + '</table></div></div>';
 }
 let REC_TMP = [];
+/* a conta que está sendo editada quando se pede para repetir nos meses
+   seguintes: com ela preenchida, as linhas geradas são contas NOVAS e a que
+   está aberta segue sendo o primeiro mês */
+let REC_EDIT = '';
 function formCP(id){
   const c = (DB.CONTAS_PAGAR||[]).find(x => x.ID === id) || {};
   // conta paga pode ser corrigida — categoria, favorecido, descrição —, mas o
   // valor é o que saiu da conta e fica travado até a conciliação ser desfeita
   const paga = c.STATUS === 'Pago';
-  REC_TMP = [];
+  /* repasse ao cliente nasce da conciliação de um crédito: repetir não faz
+     sentido, e cada repasse tem de continuar amarrado à sua parcela */
+  const repassavel = !c.PARCELA_ID && c.CATEGORIA !== 'Repasse a cliente';
+  REC_TMP = []; REC_EDIT = '';
   modal(id ? (paga ? 'Editar conta paga' : 'Editar conta a pagar') : 'Lançar nova conta a pagar',
     '<div class="grade">' + inp('cpDesc','Descrição', c.DESCRICAO, 'full')
     + '<div class="campo"><label for="cpFav">Favorecido</label><div style="display:flex;gap:6px">'
@@ -7752,10 +7958,11 @@ function formCP(id){
     + sel('cpCat','Categoria (débito)', opcoesCategorias('D', c.CATEGORIA, '— selecione —'), c.CATEGORIA, '',
         'onchange="this.dataset.tocado=1;mudouCategoriaCP()"')
     + '<div class="campo" id="boxSubcatCP" style="padding:0;margin:0"></div>'
-    /* centro de custo e NF vêm da planilha de contas a pagar e também podem ser
-       preenchidos à mão; o centro sai do cadastro, a NF é texto livre */
-    + sel('cpCentro','Centro de custo',
-        [['','— nenhum —']].concat(centrosCusto().concat(
+    /* praça (o centro de custo da despesa) e NF vêm da planilha de contas a
+       pagar e também podem ser preenchidas à mão; a praça sai do cadastro de
+       praças, a NF é texto livre */
+    + sel('cpCentro','Praça (centro de custo)',
+        [['','— nenhuma —']].concat(centrosCusto().concat(
           c.CENTRO_CUSTO && !ehCentroConhecido(c.CENTRO_CUSTO) ? [c.CENTRO_CUSTO] : []).map(x => [x,x])),
         c.CENTRO_CUSTO || '')
     + inp('cpNF','Nota fiscal', c.NF || '', '', 'text', 'placeholder="número da NF"')
@@ -7780,13 +7987,20 @@ function formCP(id){
         'Anexos — boleto, comprovante, nota (PDF ou imagem)', 'onchange="lerBoleto(this)"')
     + '<div class="campo full"><label>Código de barras para pagamento</label>'
       + '<div id="boxLinha"></div></div>'
-    + (id ? '' :
-        '<div class="check full"><input type="checkbox" id="cpRec" onchange="toggleRec()"><label for="cpRec">Conta parcelada ou recorrente — mais de um vencimento</label></div>'
+    /* a recorrência também aparece na conta já criada: antes só dava para
+       marcar ao lançar uma nova, e quem descobria depois que a conta é de
+       todo mês tinha de lançar tudo de novo */
+    + (id && !repassavel ? '' :
+        '<div class="check full"><input type="checkbox" id="cpRec" onchange="toggleRec()"><label for="cpRec">'
+      + (id ? 'Repetir esta conta nos próximos meses — cria as contas dos meses seguintes'
+            : 'Conta parcelada ou recorrente — mais de um vencimento')
+      + '</label></div>'
       + '<div class="full" id="boxRec"></div>')
     + '</div>'
     + (paga ? '' : '<p class="mini" style="margin-top:8px">A conta é dada como paga apenas quando o débito correspondente for conciliado no extrato.</p>'),
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
     + '<button class="btn" onclick="gravarCP(\''+(id||'')+'\')">Salvar conta</button>');
+  REC_EDIT = (id && repassavel) ? id : '';
   montaSubcat('cpCat', 'boxSubcatCP', 'cpSubcat', c.SUBCATEGORIA);
   montaPastaCP(c.PASTA);
   if (c.LINHA_DIGITAVEL) pintarLinha(c.LINHA_DIGITAVEL, 'gravado nesta conta');
@@ -7798,14 +8012,25 @@ function toggleRec(){
   const box = document.getElementById('boxRec');
   if (!val('cpRec')){ box.innerHTML = ''; REC_TMP = []; return; }
   const dia = Number(String(val('cpVenc')).slice(8,10)) || new Date().getDate();
-  box.innerHTML = '<div class="secao-form">Vencimentos desta conta</div>'
-    + '<p class="mini" style="margin:-4px 0 10px">Para a conta de todo mês, gere os meses de uma vez. '
-    + 'Para uma compra parcelada com datas ou valores diferentes, acrescente os vencimentos um a um — '
-    + 'cada linha vira uma conta a pagar.</p>'
+  /* na conta já criada a repetição começa no mês SEGUINTE: a conta aberta é o
+     primeiro mês e seria lançada duas vezes se a lista partisse do mês dela */
+  const mesBase = String(val('cpVenc') || hoje()).slice(0,7);
+  const mesIni = REC_EDIT ? (function(){ const d = new Date(mesBase + '-01T12:00');
+    d.setMonth(d.getMonth() + 1); return isoDia(d).slice(0,7); })() : mesBase;
+  box.innerHTML = '<div class="secao-form">' + (REC_EDIT ? 'Próximos vencimentos' : 'Vencimentos desta conta') + '</div>'
+    + '<p class="mini" style="margin:-4px 0 10px">'
+    + (REC_EDIT
+       ? 'Esta conta continua como está — cada linha abaixo vira uma <b>conta nova</b>, '
+         + 'com a mesma descrição, favorecido, categoria e praça. A lista já começa no mês seguinte ao '
+         + 'vencimento desta, para o mês dela não ser lançado duas vezes.'
+       : 'Para a conta de todo mês, gere os meses de uma vez. '
+         + 'Para uma compra parcelada com datas ou valores diferentes, acrescente os vencimentos um a um — '
+         + 'cada linha vira uma conta a pagar.')
+    + '</p>'
     + '<div class="grade" style="margin-bottom:10px">'
     + inp('recDia','Dia do vencimento', dia, '', 'number', 'min="1" max="31" onchange="gerarRec()"')
-    + inp('recMeses','Repetir por (meses)', 12, '', 'number', 'min="1" max="600" onchange="gerarRec()"')
-    + inp('recInicio','A partir de', String(val('cpVenc')||hoje()).slice(0,7)+'-01', '', 'month', 'onchange="gerarRec()"')
+    + inp('recMeses','Repetir por (meses)', REC_EDIT ? 11 : 12, '', 'number', 'min="1" max="600" onchange="gerarRec()"')
+    + inp('recInicio','A partir de', mesIni + '-01', '', 'month', 'onchange="gerarRec()"')
     + '<div class="campo"><label>&nbsp;</label><button class="btn sec" onclick="gerarRec()">Gerar meses</button></div>'
     + '</div><div id="tabRec"></div>';
   gerarRec();
@@ -7873,13 +8098,16 @@ function pintarRec(){
         + 'onclick="removerRec('+i+')">×</button></td></tr>').join('')
     + '</tbody><tfoot><tr><th colspan="2" style="text-align:right">Total informado</th><th class="num">'+nMoeda(soma)+'</th><th class="mini" colspan="2">'+sem+' sem valor</th></tr></tfoot></table></div>'
     + '<div style="margin-top:8px"><button class="btn sec" onclick="addRec()">+ Acrescentar vencimento</button></div>'
-    + '<p class="mini" style="margin-top:6px"><b>'+REC_TMP.length+'</b> conta(s) a pagar serão criadas, uma por linha. '
+    + '<p class="mini" style="margin-top:6px"><b>'+REC_TMP.length+'</b> conta(s) a pagar serão criadas, uma por linha'
+    + (REC_EDIT ? ', além desta que está aberta' : '') + '. '
     + 'Deixe o valor em branco nos meses em que o boleto ainda não chegou. Essas contas ficam marcadas como '
     + '"boleto não recebido" e podem ser preenchidas depois.</p>';
   devolverRolagem(rol);
 }
 async function gravarCP(id){
-  const recorrente = !id && val('cpRec') && REC_TMP.length;
+  const temRec = !!(val('cpRec') && REC_TMP.length);
+  // na conta nova, as linhas SÃO a conta; na conta já criada, elas se somam a ela
+  const recorrente = !id && temRec;
   if (!val('cpDesc')) return toast('Informe a descrição.','erro');
   const atual = (DB.CONTAS_PAGAR||[]).find(x => x.ID === id) || {};
   const paga = atual.STATUS === 'Pago';
@@ -7922,9 +8150,17 @@ async function gravarCP(id){
       STATUS: atual.STATUS || 'Em aberto', DATA_PGTO: atual.DATA_PGTO || '',
       ORIGEM: atual.ORIGEM || 'Manual', PARCELA_ID: atual.PARCELA_ID || '', ANEXO_URL: anexo})};
     if (ajuste) cp.registro.OBS = ajuste.obs;
+    /* repetir uma conta que já existe: ela é salva com as alterações e cada
+       linha dos próximos vencimentos entra como uma conta nova em aberto */
+    const extras = (id && temRec) ? REC_TMP.map(r => ({aba:'CONTAS_PAGAR',
+      registro: Object.assign({}, comum, {
+        ID:uid('cp'), VENCIMENTO:r.venc, VALOR: n(r.valor) ? rd(n(r.valor)) : '',
+        STATUS:'Em aberto', DATA_PGTO:'', ORIGEM:'Recorrente', PARCELA_ID:'', ANEXO_URL:'' })})) : [];
     await salvarLoteRapido((fav ? [fav] : []).concat(subCP ? [subCP] : [])
-      .concat(ajuste ? ajuste.lote : []).concat([cp]));
-    toast(ajuste ? 'Repasse alterado e divisão do crédito recalculada.' : 'Conta salva na nuvem.','ok');
+      .concat(ajuste ? ajuste.lote : []).concat([cp]).concat(extras));
+    toast(extras.length
+      ? 'Conta salva e ' + extras.length + ' conta(s) dos próximos meses criada(s).'
+      : (ajuste ? 'Repasse alterado e divisão do crédito recalculada.' : 'Conta salva na nuvem.'),'ok');
   }catch(e){}
 }
 
@@ -10305,18 +10541,28 @@ function marcarFonteMover(qual, marcado){
 }
 function limparFontesMover(){ FILTROS.mvDe = []; verificarMoverCategoria(); }
 /* débito ou crédito de cada fonte: juntar um com o outro trocaria o sinal
-   dos lançamentos sem ninguém perceber, então o destino fica preso ao tipo */
+   dos lançamentos sem ninguém perceber, então o destino fica preso ao tipo.
+   Um nome fora do cadastro vale pelo lugar onde ele aparece nos registros. */
+function tipoDaCat(nome){
+  const c = (DB.SUBCLASSES||[]).find(x => mesmaCategoria(x.NOME, nome));
+  if (c) return ehDebitoCat(c) ? 'D' : 'C';
+  const o = catsOrfas().find(x => mesmaCategoria(x.nome, nome));
+  return o ? o.tipo : '';
+}
 function tiposFonte(fontes){
   const t = {};
-  (fontes||[]).forEach(f => {
-    const c = (DB.SUBCLASSES||[]).find(x => x.NOME === f);
-    if (c) t[ehDebitoCat(c) ? 'D' : 'C'] = 1;
-  });
+  (fontes||[]).forEach(f => { const k = tipoDaCat(f); if (k) t[k] = 1; });
   return Object.keys(t);
 }
 function verificarMoverCategoria(de, para){
-  const cats = (DB.SUBCLASSES||[]).map(c => c.NOME)
+  const cadastradas = (DB.SUBCLASSES||[]).map(c => c.NOME).filter(Boolean);
+  /* as órfãs entram na lista: são as que foram apagadas do cadastro com
+     lançamento dentro e continuam com linha no DRE — agrupar é o que as
+     tira de lá. Como destino não servem: destino tem de ser cadastrado. */
+  const orfas = catsOrfas().map(o => o.nome);
+  const cats = cadastradas.concat(orfas)
     .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
+  const foraDoCadastro = nome => orfas.some(o => mesmaCategoria(o, nome));
   MV_CATS = cats;
   if (de != null) FILTROS.mvDe = Array.isArray(de) ? de : (de ? [de] : []);
   if (para != null) FILTROS.mvPara = para;
@@ -10325,8 +10571,9 @@ function verificarMoverCategoria(de, para){
   const a2 = FILTROS.mvPara || '';
   const tipos = tiposFonte(fontes);
   const misturado = tipos.length > 1;
-  const destinos = misturado ? [] : cats.filter(c => fontes.indexOf(c) < 0
-    && (!tipos.length || (ehDebitoCat((DB.SUBCLASSES||[]).find(x => x.NOME === c) || {}) ? 'D' : 'C') === tipos[0]));
+  const destinos = misturado ? [] : cadastradas.slice()
+    .sort((a3,b3) => String(a3).localeCompare(String(b3),'pt-BR'))
+    .filter(c => fontes.indexOf(c) < 0 && (!tipos.length || tipoDaCat(c) === tipos[0]));
   if (a2 && destinos.indexOf(a2) < 0) FILTROS.mvPara = '';
   const alvo = FILTROS.mvPara || '';
   const sub = FILTROS.mvSub == null ? true : !!FILTROS.mvSub;
@@ -10339,12 +10586,16 @@ function verificarMoverCategoria(de, para){
         '<div class="check"><input type="checkbox" id="mvDe'+i+'"'
         + (fontes.indexOf(c) > -1 ? ' checked' : '')
         + ' onchange="marcarFonteMover('+i+', this.checked)">'
-        + '<label for="mvDe'+i+'">'+esc(c)+'</label></div>').join('')
+        + '<label for="mvDe'+i+'">'+esc(c)
+        + (foraDoCadastro(c) ? ' <span class="mini">(fora do cadastro)</span>' : '')
+        + '</label></div>').join('')
       : '<p class="mini">Nenhuma categoria cadastrada.</p>')
     + '</div>'
     + '<p class="mini" style="margin:6px 0 0">'
+    + cats.length + ' categoria(s) na lista'
+    + (orfas.length ? ', ' + orfas.length + ' fora do cadastro' : '') + ' · '
     + (fontes.length ? fontes.length + ' selecionada(s) · <a href="#" onclick="limparFontesMover();return false">limpar</a>'
-                     : 'Pode marcar várias de uma vez.')
+                     : 'pode marcar várias de uma vez')
     + '</p></div>';
 
   const campos = '<div class="gradeMover" style="margin-bottom:12px">'
@@ -10382,13 +10633,14 @@ function verificarMoverCategoria(de, para){
              + '</tbody></table></div>'
            : '')
         + '<p class="mini" style="margin-top:10px">Os valores não mudam — só o nome da categoria. '
-        + 'Depois de mover, as categorias marcadas ficam sem nenhum lançamento e são apagadas.</p>');
+        + 'Depois de mover, as categorias marcadas ficam sem nenhum lançamento, são apagadas do cadastro '
+        + 'e saem do DRE, porque nenhum registro aponta mais para elas.</p>');
 
   modal('Juntar categorias', corpo,
     '<button class="btn sec" onclick="fecharModal()">Fechar</button>'
     + (fontes.length && alvo
        ? '<button class="btn" onclick="aplicarMoverCategoria()">Mover '+p.regs.length+' registro(s)</button>' : ''),
-    'larga');
+    'ampla');
   devolverRolagem(rol);
 }
 async function aplicarMoverCategoria(){
@@ -10418,9 +10670,11 @@ async function aplicarMoverCategoria(){
   const apagar = [], apagados = [], ficaram = [];
   p.de.forEach(f => {
     const cat = (DB.SUBCLASSES||[]).find(c => c.NOME === f);
-    if (cat && !planoMoverCategoria(f, para, sub).regs.length){
-      apagar.push({aba:'SUBCLASSES', id:cat.ID}); apagados.push(f);
-    } else if (cat) ficaram.push(f);
+    if (planoMoverCategoria(f, para, sub).regs.length){ ficaram.push(f); return; }
+    // sem nenhum registro sobrando, o nome sai do cadastro e do DRE junto.
+    // uma fonte fora do cadastro não tem o que apagar: já sai só por isso
+    if (cat) apagar.push({aba:'SUBCLASSES', id:cat.ID});
+    apagados.push(f);
   });
   if (apagar.length){
     const ids = {}; apagar.forEach(a => ids[a.id] = 1);
