@@ -128,6 +128,11 @@ th{text-align:left;font-weight:600;font-size:11px;letter-spacing:.04em;color:var
 td{padding:8px 10px;border-bottom:1px solid var(--line2);vertical-align:top}
 tbody tr:hover{background:var(--surface2)}
 tr.grifo{background:var(--brass-l)}
+/* linha marcada no CPJ: amarela de verdade, para se distinguir do creme do
+   atraso, e o botão fica aceso enquanto a marca estiver ligada */
+tr.cpj>td{background:#fcf0a8}
+.btn.sm.cpjon{background:#fffced;border:1px solid #cdb02f;color:#6b5a12;font-weight:600}
+.btn.sm.cpjon:hover{background:#fff;border-color:#9a7b2f}
 /* perfil de consulta: os botões que alteram saem da tela; ficam os de ver,
    exportar, imprimir e fechar (.sec) e a navegação */
 .avisoConsulta{background:var(--brass-l);border:1px solid var(--brass);border-radius:var(--r);
@@ -402,7 +407,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v16.5';
+const VERSAO_APP = 'v16.7';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1056,7 +1061,7 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'formSubclasse','formUsuario','formImportar','formImportarCP','formImportarAcordos',
   'formVincularVarios','formJuntarCreditos','escolherManual','editarAntesDeVincular',
   'marcarNaoIdentificado','painelSemDados',
-  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado'];
+  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -10041,13 +10046,15 @@ function resumoItens(){
             quem:(l.PASTA ? l.PASTA + ' · ' : '') + (l.CLIENTE || '—'),
             oque:p.TIPO + (n(p.NUM) > 0 ? ' ' + n(p.NUM) : ''), valor:n(p.VALOR),
             cat: p.TIPO === 'Sucumbência' ? 'Sucumbência' : (l.SUBCLASSE || ''),
-            sub: l.SUBCATEGORIA || ''};
+            sub: l.SUBCATEGORIA || '',
+            cpj:marcadoCPJ(p), cpjAba:'PARCELAS', cpjId:p.ID};
   }).concat((DB.CONTAS_RECEBER||[]).filter(c => c.STATUS !== 'Recebido' && vencido(c.VENCIMENTO))
     .map(c => ({ord:c.VENCIMENTO, acao:'cr', id:c.ID, del:{tipo:'receber', id:c.ID},
                 quando:c.VENCIMENTO,
                 quem:(c.PASTA ? c.PASTA + ' · ' : '') + (c.CLIENTE || '—'),
                 oque:c.DESCRICAO || '—', valor:n(c.VALOR),
-                cat:c.CATEGORIA || '', sub:c.SUBCATEGORIA || ''})))
+                cat:c.CATEGORIA || '', sub:c.SUBCATEGORIA || '',
+                cpj:marcadoCPJ(c), cpjAba:'CONTAS_RECEBER', cpjId:c.ID})))
     .sort(antesPrimeiro);
 
   /* 4 — contas a pagar do escritório já vencidas: contas e boletos */
@@ -10129,6 +10136,21 @@ function abrirDoResumo(acao, id){
 }
 const ROTULO_ABRIR = {cp:'Editar', cr:'Editar', parc:'Ver pasta', mov:'Vincular'};
 
+/* ── Marcado no CPJ ───────────────────────────────────────────────────────
+   Nas contas a receber vencidas do resumo, quem já lançou a cobrança no CPJ
+   marca a linha aqui. A marca fica gravada na parcela ou no recebimento, e
+   não só na tela: quem abrir o resumo depois vê a mesma coisa, e a linha
+   inteira fica amarela para não se repetir o trabalho. */
+const marcadoCPJ = reg => String((reg && reg.CPJ) || '').toUpperCase() === 'SIM';
+function marcarCPJ(aba, id){
+  if (bloqueiaConsulta()) return;
+  const reg = (DB[aba]||[]).find(x => x.ID === id);
+  if (!reg) return toast('Esse lançamento saiu da lista. Atualize a tela.','erro');
+  // o registro inteiro vai junto: gravar só o ID e a marca apagaria o resto
+  salvarLoteRapido([{aba, registro: Object.assign({}, reg, {CPJ: marcadoCPJ(reg) ? '' : 'SIM'})}]);
+  pintarDetalheResumo('receber');
+}
+
 /* apaga pelo mesmo caminho das telas de contas, com as mesmas perguntas:
    o que fazer com o repasse ao cliente e o retorno dos movimentos à conciliação */
 function apagarDoResumo(tipo, id){
@@ -10173,7 +10195,11 @@ function detalheResumo(chave){
     + '<input id="rsBusca" autocomplete="off" placeholder="data, nome, descrição ou valor…" '
     + 'oninput="buscarResumo(\''+chave+'\',this.value)"></div>'
     + '<div id="boxResumoDet"></div>',
-    '<button class="btn sec" onclick="fecharModal()">Fechar</button>', 'larga');
+    /* ampla: com o botão do CPJ a linha ficou larga demais para a janela
+       "larga", e a tabela passava a rolar para o lado */
+    '<button class="btn sec" onclick="imprimirResumoItem(\''+chave+'\')">Imprimir / PDF</button>'
+    + '<button class="btn sec" onclick="exportarResumoItem(\''+chave+'\')">Exportar Excel</button>'
+    + '<button class="btn sec" onclick="fecharModal()">Fechar</button>', 'ampla');
   pintarDetalheResumo(chave);
   const e = document.getElementById('rsBusca'); if (e) e.focus();
 }
@@ -10193,7 +10219,7 @@ function pintarDetalheResumo(chave){
       + '<th>' + esc(it.colOque) + '</th>'
       + (it.colCat ? '<th>' + esc(it.colCat) + '</th>' : '')
       + '<th class="num">Valor</th><th></th></tr></thead><tbody>'
-      + L.map(r => '<tr'+(vencido(r.ord) ? ' class="grifo"' : '')+'>'
+      + L.map(r => '<tr class="'+(r.cpj ? 'cpj ' : '')+(vencido(r.ord) ? 'grifo' : '')+'">'
         + '<td>'+dataBR(r.quando)
           + (vencido(r.ord) ? '<div class="mini neg">' + Math.round(diasEntre(r.ord, hoje()))
               + ' dia(s) em atraso</div>' : '')
@@ -10205,6 +10231,14 @@ function pintarDetalheResumo(chave){
             + (r.sub ? '<div class="mini">'+esc(r.sub)+'</div>' : '')+'</td>' : '')
         + '<td class="num">'+(r.semBoleto ? '<span class="mini">boleto não recebido</span>' : nMoeda(r.valor))+'</td>'
         + '<td style="text-align:right;white-space:nowrap">'
+          /* controle do CPJ: quem já lançou a cobrança lá marca aqui e a linha
+             fica amarela, para a próxima pessoa não repetir o trabalho */
+          + (r.cpjAba && !soLeitura()
+             ? '<button class="btn sm ' + (r.cpj ? 'cpjon' : 'sec') + '" '
+               + 'title="' + (r.cpj ? 'Está marcado no CPJ — clique para desmarcar'
+                                    : 'Marcar como já lançado no CPJ') + '" '
+               + 'onclick="marcarCPJ(\''+r.cpjAba+'\',\''+esc(r.cpjId)+'\')">Marcado no CPJ</button> '
+             : (r.cpj ? '<span class="tag t-pend">Marcado no CPJ</span> ' : ''))
           + '<button class="btn sm sec" onclick="abrirDoResumo(\''+r.acao+'\',\''+esc(r.id)+'\')">'
           + (ROTULO_ABRIR[r.acao] || 'Abrir') + '</button>'
           + (r.del ? ' <button class="btn sm per" onclick="apagarDoResumo(\''+r.del.tipo+'\',\''
@@ -10231,7 +10265,8 @@ function tabelaResumo(){
     [r.cat, r.sub].filter(Boolean).join(' · '),
     r.semBoleto ? 0 : rd(n(r.valor)),
     vencido(r.ord) ? Math.round(diasEntre(r.ord, hoje())) : '',
-    r.semBoleto ? 'boleto não recebido' : ''
+    [r.semBoleto ? 'boleto não recebido' : '', r.cpj ? 'marcado no CPJ' : '']
+      .filter(Boolean).join(' · ')
   ])));
   return {itens, linhas,
     cab: ['Pendência','Data','Quem','Descrição','Categoria','Valor','Dias em atraso','Observação']};
@@ -10241,6 +10276,51 @@ function exportarResumo(){
   const d = tabelaResumo();
   if (!d.linhas.length) return toast('Nada para exportar — não há pendências.','erro');
   baixarExcel('resumo-pendencias', d.cab, d.linhas, 'Resumo');
+}
+
+/* ── Uma pendência de cada vez: planilha e PDF ────────────────────────────
+   Os botões do alto da tela levam o resumo inteiro. Dentro da janela de uma
+   pendência, estes dois levam só ela — e só o que estiver filtrado pela busca,
+   que é o que a pessoa está vendo na hora de clicar. */
+function tabelaResumoItem(chave){
+  const {it, L, todas, termo} = linhasResumoFiltradas(chave);
+  if (!it) return null;
+  const cab = [it.colQuando, it.colQuem, it.colOque]
+    .concat(it.colCat ? [it.colCat] : [])
+    .concat(['Valor','Dias em atraso','Observação']);
+  const linhas = L.map(r => [dataBR(r.quando), r.quem, r.oque]
+    .concat(it.colCat ? [[r.cat, r.sub].filter(Boolean).join(' · ')] : [])
+    .concat([r.semBoleto ? 0 : rd(n(r.valor)),
+             vencido(r.ord) ? Math.round(diasEntre(r.ord, hoje())) : '',
+             [r.semBoleto ? 'boleto não recebido' : '', r.cpj ? 'marcado no CPJ' : '']
+               .filter(Boolean).join(' · ')]));
+  return {it, L, todas, termo, cab, linhas,
+          total: rd(L.reduce((t,r) => t + (r.semBoleto ? 0 : n(r.valor)), 0))};
+}
+/* o que a busca deixou de fora, dito no papel e na tela */
+const notaFiltroResumo = d => d.termo
+  ? d.linhas.length + ' de ' + d.todas + ' lançamento(s) — filtrado por "' + d.termo + '"'
+  : d.linhas.length + ' lançamento(s)';
+function exportarResumoItem(chave){
+  const d = tabelaResumoItem(chave);
+  if (!d || !d.linhas.length) return toast('Nada para exportar nesta pendência.','erro');
+  baixarExcel('resumo-' + chave, d.cab, d.linhas, String(d.it.titulo).slice(0,28));
+}
+function imprimirResumoItem(chave){
+  const d = tabelaResumoItem(chave);
+  if (!d || !d.linhas.length) return toast('Nada para imprimir nesta pendência.','erro');
+  const iVal = d.cab.indexOf('Valor'), iDias = d.cab.indexOf('Dias em atraso');
+  const num = i => i === iVal || i === iDias;
+  const tabela = '<table class="impTab"><thead><tr>'
+    + d.cab.map((c,i) => '<th'+(num(i) ? ' class="num"' : '')+'>'+esc(c)+'</th>').join('')
+    + '</tr></thead><tbody>'
+    + d.linhas.map(l => '<tr>' + l.map((v,i) =>
+        '<td'+(num(i) ? ' class="num"' : '')+'>'
+        + esc(i === iVal ? (n(v) ? nMoeda(v) : '—') : v) + '</td>').join('') + '</tr>').join('')
+    + '</tbody><tfoot><tr><th colspan="'+iVal+'">Total</th>'
+    + '<th class="num">'+nMoeda(d.total)+'</th>'
+    + '<th colspan="'+Math.max(0, d.cab.length - iVal - 1)+'"></th></tr></tfoot></table>';
+  imprimirRelatorio(d.it.titulo, notaFiltroResumo(d) + ' · ' + moeda(d.total), tabela);
 }
 
 function imprimirResumo(){
