@@ -131,6 +131,15 @@ tr.grifo{background:var(--brass-l)}
 /* Marcado no CPJ: coluna com as duas respostas. A resposta escolhida acende e
    tinge a célula — verde para SIM, vermelho para NÃO — para a coluna ser lida
    de cima a baixo de relance; sem resposta, os dois botões ficam apagados. */
+/* o saldo de terceiros no pé do DRE: linhas de rótulo e valor, sem tabela */
+.saldoTerceiros{margin-top:10px;border-top:1px solid var(--line2);padding-top:8px}
+.linhaSaldo{display:flex;justify-content:space-between;gap:14px;padding:3px 0;font-size:13px}
+.linhaSaldo span{color:var(--ink2)}
+.linhaSaldo b{font-variant-numeric:tabular-nums}
+.linhaSaldo b.neg{color:var(--neg)}
+.linhaSaldo.total{font-size:15px;padding:4px 0 6px;border-bottom:1px solid var(--line2);margin-bottom:4px}
+.linhaSaldo.total span{color:var(--ink);font-weight:600}
+.linhaSaldo.total a{font-weight:700}
 th.cpjCel{white-space:nowrap}
 td.cpjCel{white-space:nowrap;text-align:center;vertical-align:middle}
 td.cpjCel.sim{background:#e3f3e4}
@@ -418,7 +427,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v17.1';
+const VERSAO_APP = 'v17.2';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -9112,12 +9121,119 @@ function dreComparativo(grupo, comSub){
       + 'O resultado é o que saiu menos o que voltou: positivo é quanto ficou aplicado no mês, '
       + 'negativo é quanto voltou da aplicação para a conta do dia a dia.</p>'
       + '</div>')
+    /* o quadro de terceiros fecha o DRE do escritório; no particular não há
+       cliente, e o quadro não tem o que mostrar */
+    + (grupo === GRUPO_PARTICULAR ? '' : quadroTerceiros(dados, meses, linha,
+        linhasCategoria([], somarMapas.apply(null, dados.map(d => d.repasses)))))
     + '<p class="mini">A última coluna é o total dos ' + meses.length + ' meses na tela. '
     + 'Clique no valor de um mês para ver as contas dele, ou no nome da categoria — ou no total — '
     + 'para ver todas as do período.'
     + (temConta2 ? ' Transferências entre contas próprias ficam no quadro de aplicações e '
         + 'não entram na receita, na despesa nem no resultado acima — o dinheiro só mudou de conta.' : '')
     + '</p>';
+}
+/* ── Dinheiro dos clientes ainda na conta do escritório ───────────────────
+   O DRE de cima só tem a parte do escritório: a parte do cliente nunca entra
+   na receita. Mas enquanto ela não sai da conta, é dinheiro de terceiro que
+   está aqui, e esse saldo não aparecia em lugar nenhum. É saldo de hoje, não
+   movimento de mês: vale todo o período, inclusive o que está fora das colunas
+   da tela. Só entra repasse devido — o de parcela ainda não recebida não é
+   dinheiro que chegou. */
+const repasseJaRecebido = c => {
+  if (!c || !c.PARCELA_ID) return true;              // lançado à mão: já é devido
+  const p = parcDe(c.PARCELA_ID);
+  if (p) return p.STATUS === 'Recebida';
+  const cr = (DB.CONTAS_RECEBER||[]).find(x => x.ID === c.PARCELA_ID);
+  if (cr) return cr.STATUS === 'Recebido';
+  return true;                                       // origem sumiu: conta como devido
+};
+function repassesEmAberto(){
+  const L = (DB.CONTAS_PAGAR||[])
+    .filter(c => c.CATEGORIA === 'Repasse a cliente' && !repasseNaoDevido(c) && repasseJaRecebido(c))
+    .sort((a,b) => String(a.VENCIMENTO||'').localeCompare(String(b.VENCIMENTO||'')));
+  const por = {semDados:0, vencido:0, aVencer:0};
+  L.forEach(c => { const v = n(c.VALOR);
+    if (semDadosCP(c)) por.semDados = rd(por.semDados + v);
+    else if (vencido(c.VENCIMENTO)) por.vencido = rd(por.vencido + v);
+    else por.aVencer = rd(por.aVencer + v); });
+  /* os de pasta suspensa ficam à parte: o cliente ainda não recebeu, então o
+     escritório não está com esse dinheiro */
+  const travados = (DB.CONTAS_PAGAR||[])
+    .filter(c => c.CATEGORIA === 'Repasse a cliente' && c.STATUS !== 'Pago'
+             && (repasseNaoDevido(c) || !repasseJaRecebido(c)));
+  return {lista:L, por, total: rd(L.reduce((t,c) => t + n(c.VALOR), 0)),
+          travados, totTravados: rd(travados.reduce((t,c) => t + n(c.VALOR), 0))};
+}
+const motivoRepasse = c => semDadosCP(c) ? 'faltam dados bancários'
+  : (vencido(c.VENCIMENTO) ? 'vencido' : 'a vencer');
+function verRepassesAbertos(){
+  const d = repassesEmAberto();
+  const linhas = d.lista.map(c => {
+    const p = parcDe(c.PARCELA_ID); const l = p ? lancDe(p.LANC_ID) : {};
+    return '<tr'+(vencido(c.VENCIMENTO) ? ' class="grifo"' : '')+'>'
+      + '<td>'+dataBR(c.VENCIMENTO)+'</td>'
+      + '<td>'+esc((l.PASTA ? l.PASTA + ' · ' : '') + (c.FAVORECIDO || l.CLIENTE || '—'))+'</td>'
+      + '<td>'+esc(motivoRepasse(c))+'</td>'
+      + '<td class="num">'+nMoeda(c.VALOR)+'</td></tr>';
+  }).join('');
+  modal('Dinheiro dos clientes ainda não repassado',
+    '<p class="mini" style="margin:0 0 10px">' + d.lista.length + ' repasse(s) em aberto, '
+    + 'do vencimento mais antigo ao mais novo. É o que entrou na conta do escritório pelo cliente '
+    + 'e ainda não saiu.</p>'
+    + (linhas
+      ? '<div class="tw"><table class="densa"><thead><tr><th>Vencimento</th><th>Pasta / cliente</th>'
+        + '<th>Motivo</th><th class="num">Valor</th></tr></thead><tbody>' + linhas + '</tbody>'
+        + '<tfoot><tr><th colspan="3">Total</th><th class="num">'+nMoeda(d.total)+'</th></tr></tfoot>'
+        + '</table></div>'
+      : '<p class="vazio">Nada em aberto: tudo o que era dos clientes já foi repassado.</p>'),
+    '<button class="btn sec" onclick="exportarRepassesAbertos()">Exportar Excel</button>'
+    + '<button class="btn sec" onclick="fecharModal()">Fechar</button>', 'larga');
+}
+function exportarRepassesAbertos(){
+  const d = repassesEmAberto();
+  if (!d.lista.length) return toast('Nada em aberto para exportar.','erro');
+  baixarExcel('repasses-em-aberto', ['Vencimento','Pasta','Cliente','Motivo','Valor'],
+    d.lista.map(c => { const p = parcDe(c.PARCELA_ID); const l = p ? lancDe(p.LANC_ID) : {};
+      return [dataBR(c.VENCIMENTO), l.PASTA || '', c.FAVORECIDO || l.CLIENTE || '',
+              motivoRepasse(c), rd(n(c.VALOR))]; }), 'Repasses em aberto');
+}
+/* o quadro que fecha o DRE do escritório */
+function quadroTerceiros(dados, meses, linha, catsRep){
+  const d = repassesEmAberto();
+  const temMes = dados.some(x => n(x.totRepasses));
+  if (!temMes && !d.total && !d.totTravados) return '';
+  const item = (rot, v, extra) => '<div class="linhaSaldo"><span>' + rot + '</span>'
+    + '<b class="' + (extra || '') + '">' + moeda(v) + '</b></div>';
+  return '<div class="card"><h3>Dinheiro dos clientes (fora do resultado)</h3>'
+    + '<p class="mini" style="margin:-6px 0 10px">A parte do cliente passa pela conta do escritório mas '
+    + 'nunca é receita dele — por isso não está no DRE acima. Enquanto não sai, é dinheiro de terceiro '
+    + 'parado aqui, e é esse saldo que este quadro mostra.</p>'
+    + (temMes
+      ? '<div class="tw"><table class="dre densa"><thead><tr><th></th>'
+        + meses.map(m => '<th class="num">'+mesBR(m)+'</th>').join('')
+        + '<th class="num tot">Total</th></tr></thead><tbody>'
+        + catsRep.map(c => linha(c, dados.map(x => x.repasses[c] || 0), 'recuo', 'repasse|'+c)).join('')
+        + linha('Recebido para o cliente e ainda não repassado',
+                dados.map(x => x.totRepasses), 'total')
+        + '</tbody></table></div>'
+        + '<p class="mini" style="margin-top:8px">Mês a mês, a parte do cliente que entrou naquele mês e '
+        + 'continua sem ser repassada. O que já foi pago sai destas linhas.</p>'
+      : '')
+    + '<div class="saldoTerceiros">'
+    + '<div class="linhaSaldo total"><span>Total ainda não repassado, hoje</span>'
+      + '<b><a href="#" onclick="verRepassesAbertos();return false">' + moeda(d.total) + '</a></b></div>'
+    + item('Faltam dados bancários do cliente', d.por.semDados)
+    + item('Vencido e ainda não pago', d.por.vencido, n(d.por.vencido) ? 'neg' : '')
+    + item('Ainda a vencer', d.por.aVencer)
+    + (d.totTravados
+       ? '<p class="mini" style="margin:8px 0 0">Fora deste total, ' + moeda(d.totTravados)
+         + ' de repasses cujo crédito ainda não entrou — parcela a receber ou pasta suspensa '
+         + '(execução, homologação ou guia). O cliente ainda não recebeu, e esse dinheiro também não '
+         + 'está na conta do escritório.</p>'
+       : '')
+    + '<p class="mini" style="margin:8px 0 0">O valor de hoje vale para todo o período, inclusive o que '
+    + 'está fora das colunas acima. Clique nele para ver cliente por cliente.</p>'
+    + '</div></div>';
 }
 function verMesDRE(mes, chave, grupo, sub){
   FILTROS.fMesD = mes;
