@@ -289,26 +289,20 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .listaCats .check label{overflow-wrap:anywhere}
 .listaCats .mini{grid-column:1/-1}
 @media (max-width:720px){ .gradeMover{grid-template-columns:1fr} }
-/* listas de cadastro (categorias, subcategorias, praças, favorecidos): lista
-   de linhas, uma por item, repartida em colunas para o fim da lista caber na
-   tela sem rolar. Sem quadro em volta: só um fio separando as linhas. */
-.gradeLista{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));
-  gap:0 26px;align-items:start;border-top:1px solid var(--line2)}
-.gradeLista .it{display:flex;gap:8px;align-items:baseline;min-width:0;
-  padding:5px 2px;border-bottom:1px solid var(--line2)}
-.gradeLista .it:hover{background:var(--surface2)}
-.gradeLista .it .txt{flex:1;min-width:0;line-height:1.35}
-.gradeLista .it .nm{font-size:13px;overflow-wrap:anywhere}
-.gradeLista .it .sub{font-size:11px;color:var(--ink3);overflow-wrap:anywhere}
-.gradeLista .it .ac{display:flex;gap:1px;flex-shrink:0;align-self:center}
-.gradeLista .it .ac button{background:none;border:0;cursor:pointer;color:var(--ink3);font-size:13px;
-  line-height:1;padding:2px 4px;border-radius:4px}
-.gradeLista .it:hover .ac button{color:var(--ink2)}
-.gradeLista .it .ac button:hover{background:var(--line);color:var(--ink)}
-.gradeLista .it .ac button.per:hover{color:var(--neg)}
-.gradeLista .it .ac button.cnt{font-size:11px;font-weight:600}
-.gradeLista .vazio{grid-column:1/-1;padding:14px}
-body.semexcluir .gradeLista .ac button.per{display:none !important}
+/* listas de cadastro (categorias, subcategorias, praças, favorecidos): a mesma
+   tabela da lista de usuários, repartida em duas ou três lado a lado e com as
+   linhas mais justas — numa coluna só era preciso rolar para ver o fim */
+.gradeTabelas{display:grid;gap:0 20px;align-items:start}
+.gradeTabelas.p2{grid-template-columns:1fr 1fr}
+.gradeTabelas.p3{grid-template-columns:1fr 1fr 1fr}
+@media (max-width:1100px){ .gradeTabelas.p3{grid-template-columns:1fr 1fr} }
+@media (max-width:760px){ .gradeTabelas.p2,.gradeTabelas.p3{grid-template-columns:1fr} }
+table.cfgLista{width:100%;table-layout:auto}
+table.cfgLista th,table.cfgLista td{padding:4px 8px}
+table.cfgLista td{vertical-align:middle}
+table.cfgLista td .mini{line-height:1.25}
+table.cfgLista td.acoes{text-align:right;white-space:nowrap;width:1%}
+table.cfgLista .btn.sm{padding:2px 7px}
 .grade .full{grid-column:1/-1}
 .secao-form{font-size:11px;letter-spacing:.07em;color:var(--ink3);font-weight:600;grid-column:1/-1;padding-top:6px;border-top:1px solid var(--line2);margin-top:4px;text-transform:uppercase}
 .check{display:flex;align-items:center;gap:8px;font-size:13px;padding-top:20px}
@@ -424,7 +418,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v17.0';
+const VERSAO_APP = 'v17.1';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1012,7 +1006,7 @@ const MODULOS = [
   {k:'pagas', t:'Contas pagas', i:'✓'},
   {k:'comissoes', t:'Comissões', i:'%'},
   {g:'Gestão'},
-  {k:'painel', t:'Painel e DRE', i:'◧'},
+  {k:'painel', t:'DRE', i:'◧'},
   {k:'resumo', t:'Resumo', i:'∑'},
   {k:'exec', t:'EXEC', i:'▦'}
 ];
@@ -1484,49 +1478,51 @@ function tabelaSimples(cols, linhas){
   return '<div class="tw"><table><thead><tr>' + cols.map(c => '<th'+(c.num?' class="num"':'')+'>'+esc(c.t)+'</th>').join('')
     + '</tr></thead><tbody>' + linhas + '</tbody></table></div>';
 }
-/* Lista de cadastro em várias colunas. As tabelas de uma coluna só obrigavam
-   a rolar a janela para ver o fim da lista de categorias, de subcategorias ou
-   de praças; aqui dezenas de itens cabem numa tela. Cada item traz o nome, uma
-   linha menor de detalhe e botões de ícone. */
-function listaGrade(itens, vazio2){
-  if (!itens.length) return '<div class="gradeLista"><p class="vazio">'+vazio2+'</p></div>';
-  /* nome e detalhe na mesma linha, como numa lista: o detalhe quebra para
-     baixo sozinho quando não couber */
-  return '<div class="gradeLista">' + itens.map(i =>
-    '<div class="it"><div class="txt"><span class="nm">'+i.nome+'</span>'
-    + (i.sub ? ' <span class="sub">· '+i.sub+'</span>' : '')
-    + '</div>' + (i.acoes ? '<div class="ac">'+i.acoes+'</div>' : '') + '</div>').join('')
+/* Lista de cadastro em tabela, como a de usuários, repartida em duas ou três
+   tabelas lado a lado quando é longa: a tabela de uma coluna só obrigava a
+   rolar a janela para ver o fim das categorias, das subcategorias ou das
+   praças. Cada pedaço leva o mesmo cabeçalho, e a leitura é de cima para baixo
+   em cada tabela, da esquerda para a direita. */
+function listaTabelas(cols, linhas, vazio2, porColuna){
+  const cab = '<thead><tr>' + cols.map(c =>
+    '<th'+(c.num ? ' class="num"' : '')+'>'+esc(c.t)+'</th>').join('') + '</tr></thead>';
+  if (!linhas.length) return '<div class="gradeTabelas"><table class="densa cfgLista">' + cab
+    + '<tbody><tr><td colspan="'+cols.length+'" class="vazio">'+vazio2+'</td></tr></tbody></table></div>';
+  const partes = Math.min(3, Math.max(1, Math.ceil(linhas.length / (porColuna || 16))));
+  const tam = Math.ceil(linhas.length / partes);
+  const blocos = [];
+  for (let i = 0; i < partes; i++) blocos.push(linhas.slice(i*tam, (i+1)*tam));
+  return '<div class="gradeTabelas p'+partes+'">'
+    + blocos.filter(b => b.length).map(b =>
+        '<table class="densa cfgLista">' + cab + '<tbody>' + b.join('') + '</tbody></table>').join('')
     + '</div>';
 }
-/* botão de ícone das listas; o título diz o que faz, já que o ícone é curto */
-const btnIco = (ico, titulo, acao, cls) => '<button type="button" class="'+(cls||'')
-  + '" title="'+esc(titulo)+'" onclick="'+acao+'">'+ico+'</button>';
-/* um texto como argumento dentro de onclick="…('aqui')": a barra e a apóstrofo
-   são escapadas antes do esc, senão um nome com apóstrofo quebra o atributo */
 const jsArg = s => esc(String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"));
 
 /* Favorecidos */
 function cfgFavorecidos(){
   const L = (DB.FAVORECIDOS||[]).slice().sort((a,b) => String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  const itens = L.map(f => {
+  const linhas = L.map(f => {
     const contas = (DB.CONTAS_PAGAR||[]).filter(c => c.FAVORECIDO === f.NOME);
     const emAberto = contas.filter(c => c.STATUS !== 'Pago').length;
-    /* o CPF/CNPJ saiu da linha: é longo, quebrava a lista em duas linhas e
-       aparece ao abrir o favorecido em Editar */
-    const det = [f.CATEGORIA || '', f.ATIVO === 'NAO' ? 'inativo' : '']
-      .filter(Boolean).map(esc).join(' · ');
-    return { nome: esc(f.NOME), sub: det,
-      acoes: (contas.length
-          ? btnIco(contas.length, contas.length + ' conta(s)' + (emAberto ? ', ' + emAberto + ' em aberto' : '')
-              + ' — ver os lançamentos', 'contasDoFavorecido(\''+jsArg(f.NOME)+'\')', 'cnt')
-          : '')
-        + btnIco('✎','Editar','formFavorecido(\''+f.ID+'\')')
-        + btnIco('✕','Excluir','apagarReg(\'FAVORECIDOS\',\''+f.ID+'\',\''+jsArg(f.NOME)+'\',\'favorecidos\')','per') };
+    /* o CPF/CNPJ saiu da lista: é longo, empurrava as colunas e aparece ao
+       abrir o favorecido em Editar */
+    return '<tr><td><b>'+esc(f.NOME)+'</b>'
+      + (f.ATIVO === 'NAO' ? '<div class="mini">inativo</div>' : '') + '</td>'
+      + '<td>'+esc(f.CATEGORIA || '—')+'</td>'
+      + '<td class="num">' + (contas.length
+          ? '<a href="#" title="' + contas.length + ' conta(s)'
+            + (emAberto ? ', ' + emAberto + ' em aberto' : '') + '" '
+            + 'onclick="contasDoFavorecido(\''+jsArg(f.NOME)+'\');return false">' + contas.length + '</a>'
+          : '<span class="mini">0</span>') + '</td>'
+      + '<td class="acoes"><button class="btn sm sec" onclick="formFavorecido(\''+f.ID+'\')">Editar</button> '
+      + '<button class="btn sm per" onclick="apagarReg(\'FAVORECIDOS\',\''+f.ID+'\',\''+jsArg(f.NOME)+'\',\'favorecidos\')">Excluir</button></td></tr>';
   });
   return '<div style="display:flex;margin-bottom:12px;align-items:center;gap:10px">'
     + '<button class="btn" onclick="formFavorecido()">Novo favorecido</button>'
-    + '<span class="mini">' + L.length + ' cadastrado(s). O número é quantas contas o favorecido tem.</span></div>'
-    + listaGrade(itens, 'Nenhum favorecido. Eles aparecem como sugestão enquanto você digita o nome em contas a pagar.');
+    + '<span class="mini">' + L.length + ' cadastrado(s). Contas é quantos lançamentos o favorecido tem — clique para vê-los.</span></div>'
+    + listaTabelas([{t:'Nome'},{t:'Categoria padrão'},{t:'Contas',num:1},{t:''}], linhas,
+        'Nenhum favorecido. Eles aparecem como sugestão enquanto você digita o nome em contas a pagar.', 18);
 }
 /* todos os lançamentos de um favorecido */
 function contasDoFavorecido(nome){
@@ -1687,12 +1683,11 @@ function cfgSubcats(){
   const L = (DB.SUBCATEGORIAS||[]).slice()
     .sort((a,b) => String(a.CATEGORIA).localeCompare(String(b.CATEGORIA),'pt-BR')
                 || String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  const itens = L.map(s => ({
-    nome: esc(s.NOME),
-    sub: esc(s.CATEGORIA) + (s.ATIVO === 'NAO' ? ' · inativa' : ''),
-    acoes: btnIco('✎','Editar','formSubcat(\''+s.ID+'\')')
-      + btnIco('✕','Excluir','apagarReg(\'SUBCATEGORIAS\',\''+s.ID+'\',\''+jsArg(s.NOME)+'\',\'subcats\')','per')
-  }));
+  const linhas = L.map(s => '<tr><td><b>'+esc(s.NOME)+'</b>'
+    + (s.ATIVO === 'NAO' ? '<div class="mini">inativa</div>' : '') + '</td>'
+    + '<td>'+esc(s.CATEGORIA)+'</td>'
+    + '<td class="acoes"><button class="btn sm sec" onclick="formSubcat(\''+s.ID+'\')">Editar</button> '
+    + '<button class="btn sm per" onclick="apagarReg(\'SUBCATEGORIAS\',\''+s.ID+'\',\''+jsArg(s.NOME)+'\',\'subcats\')">Excluir</button></td></tr>');
   return (!ehMaster() ? avisoSoMaster('subcategorias') : cats.length
     ? '<div class="grade" style="margin-bottom:12px;align-items:end">'
       + sel('novaSubcatCat','Categoria', cats.map(c => [c,c]), FILTROS.ultCatSubcat || '')
@@ -1700,9 +1695,9 @@ function cfgSubcats(){
         + '<input id="novaSubcatNome" placeholder="Ex.: Honorários de parecer"></div>'
       + '<div><button class="btn" onclick="addSubcat()">Adicionar</button></div></div>'
     : '<p class="mini" style="margin-bottom:12px">Cadastre categorias antes de criar subcategorias.</p>')
-    + '<p class="mini" style="margin-bottom:10px">' + L.length + ' subcategoria(s). '
-    + 'A linha menor é a categoria a que ela pertence.</p>'
-    + listaGrade(itens, 'Nenhuma subcategoria. Elas aparecem para escolher assim que a categoria correspondente for selecionada num lançamento.');
+    + '<p class="mini" style="margin-bottom:10px">' + L.length + ' subcategoria(s), agrupadas pela categoria.</p>'
+    + listaTabelas([{t:'Subcategoria'},{t:'Categoria'},{t:''}], linhas,
+        'Nenhuma subcategoria. Elas aparecem para escolher assim que a categoria correspondente for selecionada num lançamento.', 18);
 }
 async function addSubcat(){
   if (bloqueiaNaoMaster('subcategorias')) return;
@@ -1829,7 +1824,7 @@ function opcoesContas(comTodas){
 const ABAS_SISTEMA = [
   ['conciliacao','Conciliação bancária'], ['corrente','Conta corrente'], ['lancamentos','Lançamentos'],
   ['receber','Contas a receber'], ['recebidas','Contas recebidas'], ['pagar','Contas a pagar'],
-  ['pagas','Contas pagas'], ['comissoes','Comissões'], ['painel','Painel e DRE'], ['resumo','Resumo'],
+  ['pagas','Contas pagas'], ['comissoes','Comissões'], ['painel','DRE'], ['resumo','Resumo'],
   ['config','Configurações'], ['conferencia','Conferência com a nuvem'], ['exec','EXEC'],
   ['arquivados','Arquivados e distratos']
 ];
@@ -2011,23 +2006,24 @@ const somaCats = (mapa, teste) => rd(Object.keys(mapa||{})
 const SEM_SUB = '— sem subcategoria —';
 /* a subcategoria de um registro, já na forma usada nas linhas */
 const chaveSub = x => String(x == null ? '' : x).trim() || SEM_SUB;
+/* Só há dois DREs, um por aba: o do escritório e o particular. Qualquer outro
+   grupo que uma categoria tenha gravado conta como escritório — antes ele
+   abria um DRE próprio no seletor do alto da tela, que saiu, e sem esta regra
+   essas categorias ficariam sem aparecer em DRE nenhum, sumindo com o dinheiro
+   delas das duas telas. */
 const grupoDaCat = nome => {
   const c = (DB.SUBCLASSES||[]).find(x => x.NOME === nome);
   const g = c && String(c.GRUPO||'').trim();
-  if (g) return g;                                   // grupo do cadastro manda
+  if (g && mesmaCategoria(g, GRUPO_PARTICULAR)) return GRUPO_PARTICULAR;
   if (ehCatParticular(nome)) return GRUPO_PARTICULAR;
   return GRUPO_PADRAO;
 };
-/* Escritório primeiro, Particular em seguida, os demais em ordem */
+/* Escritório primeiro, Particular em seguida — não há outros */
 function gruposDRE(){
-  const s = new Set();
-  (DB.SUBCLASSES||[]).forEach(c => s.add(grupoDaCat(c.NOME)));
-  const resto = [...s].filter(g => g !== GRUPO_PADRAO && g !== GRUPO_PARTICULAR)
-    .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
-  return [GRUPO_PADRAO].concat(s.has(GRUPO_PARTICULAR) ? [GRUPO_PARTICULAR] : []).concat(resto);
+  const temPart = (DB.SUBCLASSES||[]).some(c => grupoDaCat(c.NOME) === GRUPO_PARTICULAR);
+  return [GRUPO_PADRAO].concat(temPart ? [GRUPO_PARTICULAR] : []);
 }
 const rotuloDRE = g => g === GRUPO_PARTICULAR ? 'DRE particular' : g;
-const GRUPOS_SUGERIDOS = ['Receita Dra. Karla','Processos particulares Dra. Karla','Despesa Dra. Karla','Obra'];
 function categorias(tipo){
   return (DB.SUBCLASSES||[])
     .filter(c => tipo === 'D' ? ehDebitoCat(c) : !ehDebitoCat(c))
@@ -2088,9 +2084,9 @@ async function apagarCategoria(id, nome){
 function cfgSubclasses(){
   const L = (DB.SUBCLASSES||[]).slice().sort((a,b) =>
     (ehDebitoCat(a) - ehDebitoCat(b)) || String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
-  /* o tipo virou título de bloco e o detalhe de cada linha ficou só com o que
-     é exceção, para a lista não repetir "débito · sem registros" linha a linha */
-  const item = s => {
+  /* o tipo é coluna, como a situação na lista de usuários; embaixo do nome
+     fica só o que é exceção naquela categoria */
+  const linha = s => {
     const marcas = []
       .concat(String(s.RATEIO||'').toUpperCase() === 'SIM' ? ['divide com o cliente'] : [])
       .concat(String(s.ACORDO||'').toUpperCase() === 'SIM' ? ['acordo parcelado'] : [])
@@ -2098,21 +2094,20 @@ function cfgSubclasses(){
       .concat(String(s.GRUPO||'').trim() ? [s.GRUPO] : [])
       .concat(exigeSubcat(s.NOME) ? ['exige subcategoria'] : []);
     const u = usosDaCategoria(s.NOME);
-    if (u) marcas.push(u + ' registro(s)');
-    return { nome: esc(s.NOME),
-      sub: esc(marcas.join(' · ')),
+    const deb = ehDebitoCat(s);
+    return '<tr><td><b>'+esc(s.NOME)+'</b>'
+      + (marcas.length ? '<div class="mini">'+esc(marcas.join(' · '))+'</div>' : '') + '</td>'
+      + '<td><span class="tag '+(deb ? 't-ni' : 't-ok')+'">'+(deb ? 'Débito' : 'Crédito')+'</span></td>'
+      + '<td class="num">' + (u ? u : '<span class="mini">0</span>') + '</td>'
       /* agrupar estava só em Geral, longe de onde se olha a lista de
          categorias; daqui já abre com esta marcada para passar tudo a outra */
-      acoes: btnIco('✎','Editar','formSubclasse(\''+s.ID+'\')')
-        + (ehMaster() ? btnIco('⇉','Agrupar em outra categoria',
-            'verificarMoverCategoria([\''+jsArg(s.NOME)+'\'])') : '')
-        + btnIco('✕', u ? 'Tem registros — agrupe em outra categoria' : 'Excluir',
-            'apagarCategoria(\''+s.ID+'\',\''+jsArg(s.NOME)+'\')', 'per') };
+      + '<td class="acoes"><button class="btn sm sec" onclick="formSubclasse(\''+s.ID+'\')">Editar</button> '
+      + (ehMaster() ? '<button class="btn sm sec" title="Passar tudo para outra categoria" '
+          + 'onclick="verificarMoverCategoria([\''+jsArg(s.NOME)+'\'])">Agrupar</button> ' : '')
+      + '<button class="btn sm per" title="' + (u ? 'Tem registros — agrupe em outra categoria' : 'Excluir')
+      + '" onclick="apagarCategoria(\''+s.ID+'\',\''+jsArg(s.NOME)+'\')">Excluir</button></td></tr>';
   };
-  const credito = L.filter(s => !ehDebitoCat(s)).map(item);
-  const debito = L.filter(s => ehDebitoCat(s)).map(item);
-  const titulo = (t, n, aux) => '<p class="mini" style="margin:14px 0 4px"><b>' + t + '</b> · '
-    + n + ' · ' + aux + '</p>';
+  const linhas = L.map(linha);
   const orfas = catsOrfas();
   return (ehMaster()
     ? '<div style="display:flex;gap:8px;margin-bottom:8px;align-items:flex-end;flex-wrap:wrap">'
@@ -2126,23 +2121,21 @@ function cfgSubclasses(){
          + '<span class="mini" style="margin-left:8px">Passa tudo de uma ou mais categorias para outra '
          + 'e apaga as que ficarem vazias.</span></div>'
        : '')
-    + '<p class="mini" style="margin-bottom:2px">' + L.length + ' categoria(s) cadastrada(s). '
-    + 'Marque em Editar as que <b>dividem com o cliente</b>. '
-    + 'Ao lado do nome aparece só o que é exceção e quantos registros a categoria tem.</p>'
-    + titulo('Crédito', credito.length + ' categoria(s)', 'lançamentos, recebimentos e regras de comissão')
-    + listaGrade(credito, 'Nenhuma categoria de crédito.')
-    + titulo('Débito', debito.length + ' categoria(s)', 'contas a pagar')
-    + listaGrade(debito, 'Nenhuma categoria de débito.')
+    + '<p class="mini" style="margin-bottom:8px">' + L.length + ' categoria(s) cadastrada(s). '
+    + 'As de <b>crédito</b> aparecem nos lançamentos, nos recebimentos e nas regras de comissão; '
+    + 'as de <b>débito</b>, ao lançar uma conta a pagar. "Registros" é quantos lançamentos usam a categoria.</p>'
+    + listaTabelas([{t:'Categoria'},{t:'Tipo'},{t:'Registros',num:1},{t:''}], linhas,
+        'Nenhuma categoria cadastrada.', 16)
     + (orfas.length
        ? '<p class="mini" style="margin:14px 0 6px"><b>Fora do cadastro</b> — '
          + orfas.length + ' nome(s) que não está(ão) mais cadastrado(s) mas ainda tem(êm) registros, '
          + 'e por isso continua(m) com linha no DRE. Agrupe em outra categoria para sair de vez.</p>'
-         + listaGrade(orfas.map(o => ({
-             nome: esc(o.nome),
-             sub: 'fora do cadastro · <b>' + usosDaCategoria(o.nome) + '</b> registro(s)',
-             acoes: ehMaster() ? btnIco('⇉','Agrupar em outra categoria',
-               'verificarMoverCategoria([\''+jsArg(o.nome)+'\'])') : ''
-           })), '')
+         + listaTabelas([{t:'Categoria'},{t:'Registros',num:1},{t:''}],
+             orfas.map(o => '<tr><td><b>'+esc(o.nome)+'</b><div class="mini">fora do cadastro</div></td>'
+               + '<td class="num">'+usosDaCategoria(o.nome)+'</td>'
+               + '<td class="acoes">' + (ehMaster()
+                   ? '<button class="btn sm sec" onclick="verificarMoverCategoria([\''+jsArg(o.nome)+'\'])">Agrupar</button>'
+                   : '') + '</td></tr>'), '', 16)
        : '');
 }
 async function addSubclasse(){
@@ -2167,14 +2160,12 @@ function formSubclasse(id){
     + '<div class="check full"><input type="checkbox" id="sbSubObrig"'
     + (exigeSubcat(s.NOME) ? ' checked' : '') + '>'
     + '<label for="sbSubObrig">Exige subcategoria — não deixa salvar lançamento desta categoria sem escolher uma</label></div>'
-    + '<div class="campo full"><label for="sbGrupo">Grupo do DRE</label>'
-      + '<input id="sbGrupo" list="dlGrupos" value="'+esc(s.GRUPO||'')+'" placeholder="'+esc(GRUPO_PADRAO)+' (em branco)">'
-      + '<datalist id="dlGrupos">'
-      + [...new Set(gruposDRE().filter(g => g !== GRUPO_PADRAO).concat(GRUPOS_SUGERIDOS))]
-          .map(g => '<option value="'+esc(g)+'"></option>').join('')
-      + '</datalist></div></div>'
-    + '<p class="mini" style="margin-top:8px">Categorias com grupo preenchido saem do DRE do escritório e formam um DRE próprio, '
-    + 'com aba separada no Painel.</p>'
+    + sel('sbGrupo','Em qual DRE entra',
+        [[GRUPO_PADRAO,'DRE do escritório'],[GRUPO_PARTICULAR,'Particular']],
+        s.NOME && grupoDaCat(s.NOME) === GRUPO_PARTICULAR ? GRUPO_PARTICULAR : GRUPO_PADRAO, 'full')
+    + '</div>'
+    + '<p class="mini" style="margin-top:8px">São dois DREs, um por aba: o do escritório e o particular. '
+    + 'A lista de categorias particulares também é editável em Configurações → Geral.</p>'
     + '<p class="mini" style="margin-top:8px">Categoria que já tem subcategoria cadastrada sempre exige uma. '
     + 'A marca acima serve para exigir desde o primeiro lançamento, antes de existir qualquer subcategoria — '
     + 'as Dra. Karla já vêm assim.</p>'
@@ -2207,14 +2198,13 @@ function cfgPracas(){
   const L = (DB.PRACAS||[]).slice()
     .sort((a,b) => String(a.NOME).localeCompare(String(b.NOME),'pt-BR'));
   const usos = nome => (DB.CONTAS_PAGAR||[]).filter(c => chaveCat(c.CENTRO_CUSTO) === chaveCat(nome)).length;
-  const itens = L.map(f => {
-    const u = usos(f.NOME);
-    return { nome: esc(f.NOME),
-      sub: [f.UF || '', f.ATIVO === 'NAO' ? 'inativa' : '', u ? u + ' conta(s)' : '']
-        .filter(Boolean).map(esc).join(' · '),
-      acoes: btnIco('✎','Editar','formPraca(\''+f.ID+'\')')
-        + btnIco('✕','Excluir','apagarReg(\'PRACAS\',\''+f.ID+'\',\''+jsArg(f.NOME)+'\',\'pracas\')','per') };
-  });
+  const linhas = L.map(f => '<tr><td><b>'+esc(f.NOME)+'</b></td>'
+    + '<td>'+esc(f.UF || '—')+'</td>'
+    + '<td class="num">' + (usos(f.NOME) || '<span class="mini">0</span>') + '</td>'
+    + '<td><span class="tag '+(f.ATIVO==='NAO'?'t-neutro':'t-ok')+'">'
+      + (f.ATIVO==='NAO'?'Inativa':'Ativa')+'</span></td>'
+    + '<td class="acoes"><button class="btn sm sec" onclick="formPraca(\''+f.ID+'\')">Editar</button> '
+    + '<button class="btn sm per" onclick="apagarReg(\'PRACAS\',\''+f.ID+'\',\''+jsArg(f.NOME)+'\',\'pracas\')">Excluir</button></td></tr>');
   return (ehMaster()
       ? '<div style="display:flex;margin-bottom:12px"><button class="btn" onclick="formPraca()">Nova praça</button></div>'
       : avisoSoMaster('praças'))
@@ -2222,7 +2212,8 @@ function cfgPracas(){
     + 'As praças aparecem ao lançar um acordo e também são o <b>centro de custo</b> das contas a pagar — '
     + 'é o que diz a que parte do escritório a despesa pertence, e o que a planilha importa '
     + 'na coluna "centro de custo".</p>'
-    + listaGrade(itens, 'Nenhuma praça cadastrada. Só as praças daqui aparecem na hora de lançar um acordo.');
+    + listaTabelas([{t:'Praça'},{t:'UF'},{t:'Contas',num:1},{t:'Situação'},{t:''}], linhas,
+        'Nenhuma praça cadastrada. Só as praças daqui aparecem na hora de lançar um acordo.', 18);
 }
 function formPraca(id){
   if (!id && bloqueiaNaoMaster('praças')) return;
@@ -2417,7 +2408,7 @@ function cfgGeral(){
     + '<p class="mini">Separe as categorias de folha por vírgula. O percentual é o quanto dos depósitos '
     + 'sem origem definida entra no resultado real.</p>'
     + '<p class="mini">As <b>categorias do DRE particular</b> saem do DRE do escritório e formam um DRE '
-    + 'próprio, escolhido no seletor "DRE" da tela Painel e DRE. Separe por vírgula; acento, maiúscula e '
+    + 'próprio, a aba Particular da tela DRE. Separe por vírgula; acento, maiúscula e '
     + 'ponto não importam. Se uma categoria tiver grupo preenchido no cadastro de categorias, o grupo manda.</p>'
     + '<p class="mini">As <b>categorias com valor por parcela</b> — o INSS, por exemplo — são recebidas em '
     + 'várias parcelas e o valor do cliente é digitado em cada uma, sem percentual. Ao escolher uma delas no '
@@ -8836,26 +8827,24 @@ function detalhePainel(chave){
 }
 
 function telaPainel(){
-  const grupo = FILTROS.fGrupo || GRUPO_PADRAO;
-  const grupos = gruposDRE();
+  /* Duas abas, dois DREs: a aba DRE é sempre a do escritório e a Particular é
+     sempre a do grupo Particular. O seletor de grupo do alto saiu — ele
+     repetia a escolha que as abas já fazem, e deixava ver o DRE particular
+     dentro da aba do escritório. Categoria com outro grupo entra no DRE do
+     escritório como qualquer outra. */
+  const grupo = GRUPO_PADRAO;
   const sub = SUB || 'comparativo';
 
-  /* O seletor de mês saiu do alto da tela: as duas abas mostram todos os meses
-     lado a lado, e escolher um mês ali não mudava nada — quem decide o período
-     é o seletor de ano que fica junto do título de cada DRE. */
-  const topoPart = cabec('Painel e DRE',
+  /* O seletor de mês também saiu: as duas abas mostram todos os meses lado a
+     lado, e quem decide o período é o seletor de ano, junto do título. */
+  const topoPart = cabec('DRE',
       'Aba Particular: o que não é do escritório — fica fora do DRE do escritório.',
       '<button class="btn sec" onclick="exportarCSV(\'dre\')">Exportar CSV</button>')
     + subtabs(ABAS_DRE);
 
-  const topo = cabec('Painel e DRE',
+  const topo = cabec('DRE',
       'Resultado por regime de caixa. Repasses aos clientes são recursos de terceiros e ficam fora do resultado.',
       '<button class="btn sec" onclick="exportarCSV(\'dre\')">Exportar CSV</button>')
-    + (grupos.length > 1
-        ? '<div class="filtros">'
-          + sel('fGrupo','DRE', grupos.map(g => [g, rotuloDRE(g)]), grupo, '', 'onchange="setF(\'fGrupo\',this.value)"')
-          + '</div>'
-        : '')
     + subtabs(ABAS_DRE);
 
   if (sub === 'particular') return topoPart + drePariticular();
@@ -9227,11 +9216,13 @@ const botaoEditar = (tipo, id) => soLeitura() ? []
    filtro, como antes. */
 function detalheDRE(chave, grupoDaTela, mesIni, mesFim, sub){
   const periodo = !!(mesIni && mesFim);
-  const mes = periodo ? '' : (FILTROS.fMesD || mesDe(hoje()));
+  /* sem período, vale tudo: o filtro de mês da tela saiu, e um valor velho
+     guardado nele faria a janela mostrar menos do que a linha clicada soma */
+  const mes = '';
   const rotuloPer = periodo
     ? (mesIni === mesFim ? mesBR(mesIni) : mesBR(mesIni) + ' a ' + mesBR(mesFim))
     : (mes ? mesBR(mes) : 'todo o período');
-  const grupo = grupoDaTela || FILTROS.fGrupo || GRUPO_PADRAO;
+  const grupo = grupoDaTela || GRUPO_PADRAO;
   /* A categoria clicada e nada mais. A comparação é tolerante a acento, caixa e
      ponto porque o nome vem do cadastro e os registros antigos podem tê-lo
      escrito de outro jeito — e o grupo tem de ser o da tela clicada. */
