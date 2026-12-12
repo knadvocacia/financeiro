@@ -436,7 +436,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v17.6';
+const VERSAO_APP = 'v17.7';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -2803,6 +2803,23 @@ function exportarArquivados(){
    casamento é pelo nome do autor, que é o que vem no histórico do extrato. */
 const ABAS_GYF = [['processos','Processos em sociedade'],['conta','Conta corrente'],['resumo','Resumo'],
                   ['importacoes','Importações']];
+/* As duas listas podem ter milhares de linhas, e o que faz a aba demorar a
+   abrir não é a conta: é o navegador montar a tabela inteira. Por padrão só as
+   primeiras entram na tela — os totais, o saldo e os cartões continuam somando
+   tudo —, e um clique mostra a lista completa para quem precisar. */
+const TETO_GYF = 300;
+const semTetoGYF = () => FILTROS.gyfTudo === 'sim';
+function aviso_teto(mostradas, total, ondeFim){
+  if (semTetoGYF() || total <= mostradas) return '';
+  return '<p class="mini">Mostrando ' + (ondeFim ? 'as <b>' + mostradas + '</b> últimas'
+      : '<b>' + mostradas + '</b>') + ' de ' + total + ' linha(s), para a tela abrir rápido. '
+    + 'Os totais somam a lista inteira. '
+    + '<a href="#" onclick="setF(\'gyfTudo\',\'sim\');return false">Mostrar todas</a></p>';
+}
+const voltarTetoGYF = total => semTetoGYF() && total > TETO_GYF
+  ? '<p class="mini">Mostrando todas as ' + total + ' linhas. '
+    + '<a href="#" onclick="setF(\'gyfTudo\',\'\');return false">Voltar a mostrar só as primeiras</a></p>'
+  : '';
 
 /* o nome do cliente como ele aparece no extrato traz complementos entre
    parênteses e o número da parcela; para casar com o autor do processo, só
@@ -2904,7 +2921,8 @@ function telaGYF(){
 function gyfProcessos(){
   const d = dadosGYFProcessos();
   const pracas = pracasAtivas();
-  const linhas = d.L.length ? d.L.map(p => {
+  const mostrar = semTetoGYF() ? d.L : d.L.slice(0, TETO_GYF);
+  const linhas = mostrar.length ? mostrar.map(p => {
     const ok = processoConciliado(p, d.set);
     return '<tr><td><b>'+esc(p.FICHA||'—')+'</b></td>'
       + '<td>'+(p.DATA_ENTRADA ? dataBR(p.DATA_ENTRADA) : '—')+'</td>'
@@ -2943,6 +2961,8 @@ function gyfProcessos(){
     + '<div class="tw"><table><thead><tr><th>Ficha</th><th>Entrada</th><th>Número do processo</th>'
     + '<th>Praça</th><th>Autor</th><th>Réu</th><th>Conciliação</th><th></th></tr></thead>'
     + '<tbody>'+linhas+'</tbody></table></div>'
+    + aviso_teto(mostrar.length, d.L.length, false)
+    + voltarTetoGYF(d.L.length)
     + '<p class="mini">O autor fica <b class="nomeOk">em verde</b> quando o nome já aparece na conta '
     + 'corrente — o processo acabou e o acerto foi feito. O nome é comparado sem acento, sem maiúscula '
     + 'e sem o que estiver entre parênteses, porque o extrato traz coisas como "(Roque)" junto do nome.</p>';
@@ -2951,7 +2971,10 @@ const pracasGYF = () => [...new Set((DB.GYF_PROCESSOS||[]).map(p => p.PRACA).fil
   .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
 function gyfConta(){
   const d = dadosGYFConta();
-  const linhas = d.L.length ? d.L.map(c =>
+  /* na conta corrente o corte é pelo fim: o saldo corre de cima para baixo e
+     o que interessa de imediato são os últimos lançamentos */
+  const mostrar = semTetoGYF() ? d.L : d.L.slice(-TETO_GYF);
+  const linhas = mostrar.length ? mostrar.map(c =>
     '<tr'+(ehDepositoGYF(c) ? ' class="grifo"' : '')+'>'
     + '<td>'+(c.DATA ? dataBR(c.DATA) : '—')+'</td>'
     + '<td><b>'+esc(c.CLIENTE||'—')+'</b>'
@@ -3004,12 +3027,53 @@ function gyfConta(){
     + '<th class="num">'+nMoeda(d.credito)+'</th>'
     + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th></tr></tfoot>'
     + '</table></div>'
+    + aviso_teto(mostrar.length, d.L.length, true)
+    + voltarTetoGYF(d.L.length)
     + '<p class="mini">O saldo é <b>calculado</b>: saldo anterior mais o crédito, menos o débito. '
     + 'O saldo anterior ao primeiro lançamento é ' + moeda(d.inicial) + ', deduzido do próprio extrato. '
     + 'Quando o calculado não bate com o que veio no arquivo, a linha ganha um ⚠ com a diferença. '
     + 'A lista fica sempre em ordem de data, mesmo que o extrato seja importado depois com data '
     + 'retroativa — nesse caso o saldo é refeito dali para baixo. '
     + 'As linhas marcadas como <b>depósito do GYF</b> aparecem destacadas e somam o total depositado, no Resumo.</p>';
+}
+/* ── Conferências do resumo ───────────────────────────────────────────────
+   Dois buracos que só aparecem olhando o conjunto: um mês que nunca foi
+   importado, e o mesmo cliente lançado duas vezes. */
+const proxMesGYF = m => {
+  const a = Number(String(m).slice(0,4)), b = Number(String(m).slice(5,7));
+  return b >= 12 ? (a + 1) + '-01' : a + '-' + String(b + 1).padStart(2,'0');
+};
+function mesesGYF(){
+  return [...new Set((DB.GYF_CONTA||[]).map(c => String(c.DATA||'').slice(0,7))
+    .filter(m => /^\d{4}-\d{2}$/.test(m)))].sort();
+}
+function mesesFaltandoGYF(){
+  const tem = mesesGYF();
+  if (tem.length < 2) return [];
+  const ha = new Set(tem), falta = [];
+  let m = proxMesGYF(tem[0]);
+  const fim = tem[tem.length - 1];
+  // trava de segurança: 1200 meses são 100 anos, não há extrato assim
+  for (let i = 0; m < fim && i < 1200; i++, m = proxMesGYF(m)) if (!ha.has(m)) falta.push(m);
+  return falta;
+}
+/* mesmo cliente em mais de uma linha. Pode ser legítimo — parcelas, RPVs de
+   herdeiros do mesmo processo —, por isso a tela mostra as linhas em vez de
+   acusar erro: quem confere é que decide. */
+function duplicadosGYF(){
+  const m = new Map();
+  (DB.GYF_CONTA||[]).forEach(c => {
+    const k = nomeChave(c.CLIENTE);
+    if (!k) return;
+    let g = m.get(k);
+    if (!g){ g = {chave:k, nome:c.CLIENTE || '', linhas:[], credito:0, debito:0}; m.set(k, g); }
+    g.linhas.push(c);
+    g.credito = rd(g.credito + n(c.CREDITO));
+    g.debito = rd(g.debito + n(c.DEBITO));
+  });
+  return [...m.values()].filter(g => g.linhas.length > 1)
+    .sort((a,b) => b.linhas.length - a.linhas.length
+      || String(a.nome).localeCompare(String(b.nome),'pt-BR'));
 }
 function gyfResumo(){
   const proc = (DB.GYF_PROCESSOS||[]);
@@ -3035,6 +3099,44 @@ function gyfResumo(){
         todaConta.saldoFim >= 0 ? 'p' : 'n')
     + kpi('Linhas na conta', todaConta.L.length, soltos ? soltos + ' cliente(s) fora da lista de processos' : 'todas com processo cadastrado', 'b')
     + '</div>'
+    + (function(){
+        const falta = mesesFaltandoGYF();
+        const tem = mesesGYF();
+        if (!tem.length) return '';
+        return '<div class="card"><h3>Meses da conta corrente</h3>'
+          + '<p class="mini" style="margin:-6px 0 8px">A conta vai de <b>' + mesBR(tem[0]) + '</b> a <b>'
+          + mesBR(tem[tem.length-1]) + '</b>, com ' + tem.length + ' mês(es) lançado(s).</p>'
+          + (falta.length
+             ? '<div class="aviso"><b>' + falta.length + ' mês(es) sem nenhuma linha</b> dentro desse '
+               + 'período — provavelmente o extrato daquele mês não foi importado:<br>'
+               + falta.map(m => '<b>' + esc(mesBR(m)) + '</b>').join(' · ') + '</div>'
+             : '<p class="mini">Nenhum mês faltando: todos os meses entre o primeiro e o último '
+               + 'têm lançamento.</p>')
+          + '</div>';
+      })()
+    + (function(){
+        const dup = duplicadosGYF();
+        if (!dup.length) return '';
+        const mostra = dup.slice(0, 40);
+        return '<div class="card"><h3>Clientes com mais de uma linha</h3>'
+          + '<p class="mini" style="margin:-6px 0 8px">' + dup.length + ' cliente(s) aparecem mais de uma '
+          + 'vez na conta corrente. Nem sempre é erro — parcelas e RPVs do mesmo processo entram em linhas '
+          + 'separadas —, por isso a lista mostra as datas e os valores, para você decidir o que é '
+          + 'duplicidade de verdade.</p>'
+          + '<div class="tw"><table class="densa"><thead><tr><th>Cliente</th><th class="num">Linhas</th>'
+          + '<th>Datas</th><th class="num">Crédito KN</th><th class="num">Débito KN</th></tr></thead><tbody>'
+          + mostra.map(g => '<tr><td><b>' + esc(g.nome) + '</b></td>'
+              + '<td class="num">' + g.linhas.length + '</td>'
+              + '<td>' + esc([...new Set(g.linhas.map(c => String(c.DATA||'')))].sort()
+                  .map(dataBR).join(' · ')) + '</td>'
+              + '<td class="num">' + (g.credito ? nMoeda(g.credito) : '—') + '</td>'
+              + '<td class="num">' + (g.debito ? nMoeda(g.debito) : '—') + '</td></tr>').join('')
+          + '</tbody></table></div>'
+          + (dup.length > mostra.length
+             ? '<p class="mini">Mostrando ' + mostra.length + ' de ' + dup.length + '. '
+               + 'Use a busca da aba Conta corrente para ver cliente por cliente.</p>' : '')
+          + '</div>';
+      })()
     + '<div class="card"><h3>Como estes números são feitos</h3>'
     + '<p class="mini">Um processo conta como <b>conciliado</b> quando o nome do autor aparece em alguma '
     + 'linha da conta corrente — sem acento, sem maiúscula e ignorando o que estiver entre parênteses, '
@@ -3042,8 +3144,11 @@ function gyfResumo(){
     + '<p class="mini"><b>Depositado pelo GYF</b> soma os débitos das linhas marcadas como depósito. '
     + 'A importação marca sozinha as linhas cujo histórico fala em repasse, depósito, crédito em conta ou '
     + 'transferência; qualquer linha pode ser marcada ou desmarcada em Editar.</p>'
-    + '<p class="mini">O <b>saldo</b> é sempre o da última linha da conta corrente, que é como o extrato '
-    + 'do GYF fecha o período.</p></div>';
+    + '<p class="mini">O <b>saldo</b> é sempre o da última linha da conta corrente, calculado a partir do '
+    + 'saldo anterior.</p>'
+    + '<p class="mini">Os <b>meses faltando</b> são os que não têm nenhuma linha entre o primeiro e o '
+    + 'último mês lançado. Os <b>clientes repetidos</b> são agrupados pelo mesmo critério da conciliação: '
+    + 'sem acento, sem maiúscula e sem o que estiver entre parênteses.</p></div>';
 }
 const dadosGYFContaTotal = () => {
   const guarda = {busca:FILTROS.busca, de:FILTROS.gyfDe, ate:FILTROS.gyfAte};
