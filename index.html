@@ -131,6 +131,8 @@ tr.grifo{background:var(--brass-l)}
 /* Marcado no CPJ: coluna com as duas respostas. A resposta escolhida acende e
    tinge a célula — verde para SIM, vermelho para NÃO — para a coluna ser lida
    de cima a baixo de relance; sem resposta, os dois botões ficam apagados. */
+/* barra de botões acima dos filtros, nas telas que não usam o cabeçalho */
+.barraAcoes{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 /* o saldo de terceiros no pé do DRE: linhas de rótulo e valor, sem tabela */
 .saldoTerceiros{margin-top:10px;border-top:1px solid var(--line2);padding-top:8px}
 .linhaSaldo{display:flex;justify-content:space-between;gap:14px;padding:3px 0;font-size:13px}
@@ -427,7 +429,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v17.2';
+const VERSAO_APP = 'v17.3';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -892,7 +894,8 @@ async function cargaPorAba(){
   // mesma lista de abas do servidor, os cadastros primeiro e o extrato no fim
   const abas = ['CONFIG','USUARIOS','PRACAS','CONTAS_BANCO','FAVORECIDOS','SUBCLASSES',
                 'SUBCATEGORIAS','COMISSIONADOS','REGRAS_COMISSAO','LANCAMENTOS','PARCELAS',
-                'CONTAS_PAGAR','CONTAS_RECEBER','COMISSOES','ANEXOS','EXTRATO','ARQUIVADOS'];
+                'CONTAS_PAGAR','CONTAS_RECEBER','COMISSOES','ANEXOS','EXTRATO','ARQUIVADOS',
+                'GYF_PROCESSOS','GYF_CONTA'];
   const out = {};
   let vieram = 0;
   for (let i = 0; i < abas.length; i++){
@@ -1017,7 +1020,8 @@ const MODULOS = [
   {g:'Gestão'},
   {k:'painel', t:'DRE', i:'◧'},
   {k:'resumo', t:'Resumo', i:'∑'},
-  {k:'exec', t:'EXEC', i:'▦'}
+  {k:'exec', t:'EXEC', i:'▦'},
+  {k:'gyf', t:'GYF', i:'⇄'}
 ];
 /* ══════════════════ PERFIL DE CONSULTA: SÓ LEITURA ══════════════════
    O perfil CONSULTA não altera nada: não lança, não edita, não exclui, não
@@ -1081,7 +1085,8 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'formSubclasse','formUsuario','formImportar','formImportarCP','formImportarAcordos',
   'formVincularVarios','formJuntarCreditos','escolherManual','editarAntesDeVincular',
   'marcarNaoIdentificado','painelSemDados',
-  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ'];
+  'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ',
+  'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -1182,7 +1187,7 @@ function render(){
   const f = { conciliacao:telaConciliacao, corrente:telaContaCorrente, lancamentos:telaLancamentos,
               receber:telaReceber, recebidas:telaRecebidas, pagar:telaPagar, pagas:telaPagas,
               comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo, exec:telaExec,
-              arquivados:telaArquivados }[ABA];
+              arquivados:telaArquivados, gyf:telaGYF }[ABA];
   $('#tela').innerHTML = f ? f()
     : vazio('Sem abas liberadas','Peça ao administrador para liberar o acesso do seu usuário.');
 }
@@ -1835,7 +1840,7 @@ const ABAS_SISTEMA = [
   ['receber','Contas a receber'], ['recebidas','Contas recebidas'], ['pagar','Contas a pagar'],
   ['pagas','Contas pagas'], ['comissoes','Comissões'], ['painel','DRE'], ['resumo','Resumo'],
   ['config','Configurações'], ['conferencia','Conferência com a nuvem'], ['exec','EXEC'],
-  ['arquivados','Arquivados e distratos']
+  ['arquivados','Arquivados e distratos'], ['gyf','GYF']
 ];
 const abasDoUsuario = u => String((u && u.ABAS) || '').toUpperCase() === 'TODAS' ? ABAS_SISTEMA.map(a => a[0])
   : String((u && u.ABAS) || '').split('|').filter(Boolean);
@@ -2781,6 +2786,594 @@ function exportarArquivados(){
     d.L.map(r => [dataBR(r.DATA), r.TIPO||'', r.PASTA||'', r.CLIENTE||'', r.PRACA||'',
                   r.OBS||'', r.CRIADO_POR||'', r.CRIADO_EM||'']),
     'Arquivados e distratos');
+}
+
+/* ══════════════════ GYF — SOCIEDADE COM O GABRIEL YARED FORTE ══════════════
+   Dois cadastros e um resumo. Os processos em sociedade de um lado; do outro,
+   a conta corrente entre os dois escritórios, no mesmo formato do extrato que
+   o GYF manda: uma linha por cliente, com crédito, débito e o saldo corrido.
+   Conciliar aqui é achar, na conta corrente, o processo da lista — por isso o
+   casamento é pelo nome do autor, que é o que vem no histórico do extrato. */
+const ABAS_GYF = [['processos','Processos em sociedade'],['conta','Conta corrente'],['resumo','Resumo']];
+
+/* o nome do cliente como ele aparece no extrato traz complementos entre
+   parênteses e o número da parcela; para casar com o autor do processo, só
+   interessa o nome */
+function nomeChave(s){
+  return semAcento(String(s||'').replace(/\([^)]*\)/g,' ').replace(/[^\wÀ-ÿ\s]/g,' '))
+    .replace(/\s+/g,' ').trim();
+}
+/* os nomes que já aparecem na conta corrente */
+function clientesConciliados(){
+  const set = new Set();
+  (DB.GYF_CONTA||[]).forEach(c => { const k = nomeChave(c.CLIENTE); if (k) set.add(k); });
+  return set;
+}
+const processoConciliado = (p, set) => {
+  const k = nomeChave(p.AUTOR);
+  return !!k && (set || clientesConciliados()).has(k);
+};
+function dadosGYFProcessos(){
+  const busca = (FILTROS.busca||'').trim();
+  const set = clientesConciliados();
+  let L = (DB.GYF_PROCESSOS||[]).slice();
+  if (FILTROS.gyfPraca) L = L.filter(p => p.PRACA === FILTROS.gyfPraca);
+  if (FILTROS.gyfConc === 'sim') L = L.filter(p => processoConciliado(p, set));
+  if (FILTROS.gyfConc === 'nao') L = L.filter(p => !processoConciliado(p, set));
+  if (busca) L = L.filter(p => casa(p, ['FICHA','PROCESSO','PRACA','AUTOR','REU','OBS'], busca));
+  L.sort((a,b) => String(b.DATA_ENTRADA||'').localeCompare(String(a.DATA_ENTRADA||''))
+    || String(a.AUTOR||'').localeCompare(String(b.AUTOR||''),'pt-BR'));
+  return {L, set, todos:(DB.GYF_PROCESSOS||[]).length};
+}
+/* a conta corrente em ordem de data; o saldo é o que veio no arquivo, e quando
+   não veio é calculado a partir do anterior — assim a coluna nunca fica vazia */
+function dadosGYFConta(){
+  const busca = (FILTROS.busca||'').trim();
+  let L = (DB.GYF_CONTA||[]).slice()
+    .sort((a,b) => String(a.DATA||'').localeCompare(String(b.DATA||''))
+      || String(a.CRIADO_EM||'').localeCompare(String(b.CRIADO_EM||'')));
+  let saldo = 0;
+  L.forEach(c => {
+    saldo = String(c.SALDO||'').trim() !== '' ? n(c.SALDO) : rd(saldo + n(c.CREDITO) - n(c.DEBITO));
+    c._saldo = saldo;
+  });
+  const todos = L.length;
+  if (FILTROS.gyfDe) L = L.filter(c => String(c.DATA||'') >= FILTROS.gyfDe);
+  if (FILTROS.gyfAte) L = L.filter(c => String(c.DATA||'') <= FILTROS.gyfAte);
+  if (busca) L = L.filter(c => casa(c, ['CLIENTE','FICHA','OBS'], busca));
+  return {L, todos,
+    credito: rd(L.reduce((t,c) => t + n(c.CREDITO), 0)),
+    debito:  rd(L.reduce((t,c) => t + n(c.DEBITO), 0)),
+    saldoFim: L.length ? L[L.length-1]._saldo : 0,
+    depositado: rd(L.filter(ehDepositoGYF).reduce((t,c) => t + n(c.DEBITO), 0))};
+}
+/* O depósito do GYF para o escritório é um débito na conta: o saldo devido
+   diminui quando o dinheiro é transferido. A marca fica gravada na linha e a
+   importação a reconhece pelo histórico, mas pode ser corrigida na mão. */
+const PALAVRAS_DEPOSITO = ['repasse de valores','repasse','deposito','depósito','credito em conta',
+                           'transferencia','ted','doc em conta','pagamento gyf'];
+const ehDepositoGYF = c => String(c.DEPOSITO||'').toUpperCase() === 'SIM';
+const pareceDeposito = hist => {
+  const h = semAcento(hist);
+  return !!h && PALAVRAS_DEPOSITO.some(p => h.includes(semAcento(p)));
+};
+function telaGYF(){
+  const sub = SUB || 'processos';
+  const topo = cabec('GYF',
+      'Sociedade com o Gabriel Yared Forte: os processos em conjunto e a conta corrente entre os escritórios.',
+      '')
+    + subtabs(ABAS_GYF);
+  if (sub === 'conta') return topo + gyfConta();
+  if (sub === 'resumo') return topo + gyfResumo();
+  return topo + gyfProcessos();
+}
+function gyfProcessos(){
+  const d = dadosGYFProcessos();
+  const pracas = pracasAtivas();
+  const linhas = d.L.length ? d.L.map(p => {
+    const ok = processoConciliado(p, d.set);
+    return '<tr><td><b>'+esc(p.FICHA||'—')+'</b></td>'
+      + '<td>'+(p.DATA_ENTRADA ? dataBR(p.DATA_ENTRADA) : '—')+'</td>'
+      + '<td>'+esc(p.PROCESSO||'—')+'</td>'
+      + '<td>'+esc(p.PRACA||'—')+'</td>'
+      + '<td><b>'+esc(p.AUTOR||'—')+'</b></td>'
+      + '<td>'+esc(p.REU||'—')+'</td>'
+      + '<td><span class="tag '+(ok ? 't-ok' : 't-pend')+'">'
+        + (ok ? 'Conciliado' : 'Falta conciliar')+'</span></td>'
+      + '<td style="text-align:right;white-space:nowrap">'
+      + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formGYFProcesso(\''+p.ID+'\')">Editar</button> ')
+      + (podeExcluir() ? '<button class="btn sm per" onclick="apagarReg(\'GYF_PROCESSOS\',\''+p.ID+'\',\''
+          + jsArg((p.FICHA||'') + ' · ' + (p.AUTOR||'')) + '\')">Excluir</button>' : '')
+      + seloAutoria(p) + '</td></tr>';
+  }).join('')
+    : '<tr><td colspan="8">' + vazio(
+        d.todos ? 'Nada com estes filtros' : 'Nenhum processo em sociedade',
+        d.todos ? 'Tente outra busca ou limpe os filtros.'
+                : 'Lance o primeiro ou importe a planilha do GYF.') + '</td></tr>';
+  return '<div class="barraAcoes">'
+    + (soLeitura() ? '' : '<button class="btn" onclick="formGYFProcesso()">Novo processo</button>')
+    + (soLeitura() ? '' : '<button class="btn sec" onclick="formImportarGYF(\'processos\')">Importar planilha ou PDF</button>')
+    + '<button class="btn sec" onclick="exportarGYFProcessos()">Baixar planilha</button></div>'
+    + '<div class="filtros">' + campoBusca('Ficha, processo, autor, réu…')
+    + sel('gyfPraca','Praça', [['','Todas']].concat(
+        pracas.concat(pracasGYF().filter(x => pracas.indexOf(x) < 0)).map(x => [x,x])),
+        FILTROS.gyfPraca||'', '', 'onchange="setF(\'gyfPraca\',this.value)"')
+    + sel('gyfConc','Conciliação', [['','Todos'],['sim','Já conciliados'],['nao','Faltam conciliar']],
+        FILTROS.gyfConc||'', '', 'onchange="setF(\'gyfConc\',this.value)"')
+    + '<div class="campo limpar"><label>&nbsp;</label>'
+      + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
+    + '</div>'
+    + '<div class="tw"><table><thead><tr><th>Ficha</th><th>Entrada</th><th>Número do processo</th>'
+    + '<th>Praça</th><th>Autor</th><th>Réu</th><th>Conciliação</th><th></th></tr></thead>'
+    + '<tbody>'+linhas+'</tbody></table></div>'
+    + '<p class="mini">"Conciliado" é o processo cujo autor já aparece na conta corrente. '
+    + 'O nome é comparado sem acento e sem o que estiver entre parênteses.</p>';
+}
+const pracasGYF = () => [...new Set((DB.GYF_PROCESSOS||[]).map(p => p.PRACA).filter(Boolean))]
+  .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
+function gyfConta(){
+  const d = dadosGYFConta();
+  const linhas = d.L.length ? d.L.map(c =>
+    '<tr'+(ehDepositoGYF(c) ? ' class="grifo"' : '')+'>'
+    + '<td>'+(c.DATA ? dataBR(c.DATA) : '—')+'</td>'
+    + '<td><b>'+esc(c.CLIENTE||'—')+'</b>'
+      + (ehDepositoGYF(c) ? ' <span class="tag t-ok">depósito do GYF</span>' : '')
+      + (c.FICHA ? ' <span class="mini">ficha '+esc(c.FICHA)+'</span>' : '') + '</td>'
+    + '<td class="num">'+(n(c.CREDITO) ? nMoeda(c.CREDITO) : '<span class="mini">—</span>')+'</td>'
+    + '<td class="num">'+(n(c.DEBITO) ? nMoeda(c.DEBITO) : '<span class="mini">—</span>')+'</td>'
+    + '<td class="num"><b>'+nMoeda(c._saldo)+'</b></td>'
+    + '<td style="text-align:right;white-space:nowrap">'
+    + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formGYFConta(\''+c.ID+'\')">Editar</button> ')
+    + (podeExcluir() ? '<button class="btn sm per" onclick="apagarReg(\'GYF_CONTA\',\''+c.ID+'\',\''
+        + jsArg(c.CLIENTE||'') + '\')">Excluir</button>' : '')
+    + seloAutoria(c) + '</td></tr>').join('')
+    : '<tr><td colspan="6">' + vazio(
+        d.todos ? 'Nada com estes filtros' : 'Conta corrente vazia',
+        d.todos ? 'Tente outra busca ou limpe os filtros.'
+                : 'Importe o extrato que o GYF mandou, em Excel ou PDF.') + '</td></tr>';
+  return '<div class="barraAcoes">'
+    + (soLeitura() ? '' : '<button class="btn" onclick="formGYFConta()">Novo lançamento</button>')
+    + (soLeitura() ? '' : '<button class="btn sec" onclick="formImportarGYF(\'conta\')">Importar planilha ou PDF</button>')
+    + '<button class="btn sec" onclick="exportarGYFConta()">Baixar planilha</button></div>'
+    + '<div class="kpis">'
+    + kpi('Crédito KN', moeda(d.credito), 'o que entrou a favor do escritório', 'p')
+    + kpi('Débito KN', moeda(d.debito), 'o que saiu da conta corrente', 'n')
+    + kpi('Saldo KN', moeda(d.saldoFim), 'saldo da última linha', d.saldoFim >= 0 ? 'p' : 'n')
+    + '</div>'
+    + '<div class="filtros">' + campoBusca('Cliente, ficha, observação…')
+    + inp('gyfDe','De', FILTROS.gyfDe||'', '', 'date', 'onchange="setF(\'gyfDe\',this.value)"')
+    + inp('gyfAte','até', FILTROS.gyfAte||'', '', 'date', 'onchange="setF(\'gyfAte\',this.value)"')
+    + '<div class="campo limpar"><label>&nbsp;</label>'
+      + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
+    + '</div>'
+    + '<div class="tw"><table><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
+    + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th></tr></thead>'
+    + '<tbody>'+linhas+'</tbody>'
+    + '<tfoot><tr><th colspan="2">Total</th><th class="num">'+nMoeda(d.credito)+'</th>'
+    + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th></tr></tfoot>'
+    + '</table></div>'
+    + '<p class="mini">O saldo é o que veio no extrato; quando a linha não traz saldo, ele é calculado a '
+    + 'partir da anterior (saldo + crédito − débito). As linhas marcadas como <b>depósito do GYF</b> '
+    + 'aparecem destacadas e somam o total depositado, no Resumo.</p>';
+}
+function gyfResumo(){
+  const proc = (DB.GYF_PROCESSOS||[]);
+  const set = clientesConciliados();
+  const conciliados = proc.filter(p => processoConciliado(p, set)).length;
+  const faltam = proc.length - conciliados;
+  const todaConta = dadosGYFContaTotal();
+  /* nomes que aparecem na conta e não estão na lista de processos: ou o
+     processo ainda não foi cadastrado, ou é cliente de fora da sociedade */
+  const chavesProc = new Set(proc.map(p => nomeChave(p.AUTOR)).filter(Boolean));
+  const soltos = [...new Set((DB.GYF_CONTA||[]).map(c => nomeChave(c.CLIENTE)).filter(Boolean))]
+    .filter(k => !chavesProc.has(k)).length;
+  return '<div class="kpis">'
+    + kpi('Processos em sociedade', proc.length, 'cadastrados na aba Processos', 'd')
+    + kpi('Já conciliados', conciliados, pctSobre(conciliados, proc.length) + ' do total', 'p')
+    + kpi('Faltam conciliar', faltam, 'sem nenhuma linha na conta corrente', faltam ? 'a' : '')
+    + kpi('Depositado pelo GYF', moeda(todaConta.depositado), 'repasses recebidos em conta', 'p')
+    + '</div>'
+    + '<div class="kpis">'
+    + kpi('Crédito KN', moeda(todaConta.credito), 'tudo o que entrou a favor do escritório', 'p')
+    + kpi('Débito KN', moeda(todaConta.debito), 'tudo o que saiu', 'n')
+    + kpi('Saldo KN', moeda(todaConta.saldoFim), 'última linha da conta corrente',
+        todaConta.saldoFim >= 0 ? 'p' : 'n')
+    + kpi('Linhas na conta', todaConta.L.length, soltos ? soltos + ' cliente(s) fora da lista de processos' : 'todas com processo cadastrado', 'b')
+    + '</div>'
+    + '<div class="card"><h3>Como estes números são feitos</h3>'
+    + '<p class="mini">Um processo conta como <b>conciliado</b> quando o nome do autor aparece em alguma '
+    + 'linha da conta corrente — sem acento, sem maiúscula e ignorando o que estiver entre parênteses, '
+    + 'porque o extrato traz coisas como "(Roque)" ou "(parcela 17)" junto do nome.</p>'
+    + '<p class="mini"><b>Depositado pelo GYF</b> soma os débitos das linhas marcadas como depósito. '
+    + 'A importação marca sozinha as linhas cujo histórico fala em repasse, depósito, crédito em conta ou '
+    + 'transferência; qualquer linha pode ser marcada ou desmarcada em Editar.</p>'
+    + '<p class="mini">O <b>saldo</b> é sempre o da última linha da conta corrente, que é como o extrato '
+    + 'do GYF fecha o período.</p></div>';
+}
+const dadosGYFContaTotal = () => {
+  const guarda = {busca:FILTROS.busca, de:FILTROS.gyfDe, ate:FILTROS.gyfAte};
+  FILTROS.busca = ''; FILTROS.gyfDe = ''; FILTROS.gyfAte = '';
+  const d = dadosGYFConta();
+  FILTROS.busca = guarda.busca; FILTROS.gyfDe = guarda.de; FILTROS.gyfAte = guarda.ate;
+  return d;
+};
+function formGYFProcesso(id){
+  if (bloqueiaConsulta()) return;
+  const p = (DB.GYF_PROCESSOS||[]).find(x => x.ID === id) || {};
+  const pracas = pracasAtivas().concat(pracasGYF().filter(x => pracasAtivas().indexOf(x) < 0));
+  modal(id ? 'Editar processo em sociedade' : 'Novo processo em sociedade',
+    '<div class="grade">'
+    + inp('gpFicha','Ficha', p.FICHA || '')
+    + inp('gpData','Data de entrada', p.DATA_ENTRADA || hoje(), '', 'date')
+    + inp('gpProc','Número do processo', p.PROCESSO || '', 'full')
+    + sel('gpPraca','Praça', [['','— nenhuma —']].concat(
+        pracas.concat(p.PRACA && pracas.indexOf(p.PRACA) < 0 ? [p.PRACA] : []).map(x => [x,x])), p.PRACA || '')
+    + inp('gpAutor','Autor', p.AUTOR || '', 'full')
+    + inp('gpReu','Réu', p.REU || '', 'full')
+    + '<div class="campo full"><label for="gpObs">Observação</label>'
+      + '<textarea id="gpObs" rows="2">' + esc(p.OBS||'') + '</textarea></div>'
+    + '</div>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" onclick="gravarGYFProcesso(\'' + (id||'') + '\')">Salvar</button>', 'estreita');
+}
+async function gravarGYFProcesso(id){
+  if (bloqueiaConsulta()) return;
+  const autor = tit(val('gpAutor'));
+  if (!autor && !val('gpFicha')) return toast('Informe ao menos a ficha ou o autor.','erro');
+  const reg = {ID:id||'', FICHA:val('gpFicha'), DATA_ENTRADA:val('gpData'), PROCESSO:val('gpProc'),
+               PRACA:val('gpPraca'), AUTOR:autor, REU:tit(val('gpReu')), OBS:val('gpObs')};
+  fecharModal(); carregandoOn('Salvando…');
+  try{ await salvar('GYF_PROCESSOS', reg); toast(id ? 'Processo atualizado.' : 'Processo lançado.','ok'); }
+  catch(e){ toast(e.message,'erro'); } finally{ carregandoOff(); }
+}
+function formGYFConta(id){
+  if (bloqueiaConsulta()) return;
+  const c = (DB.GYF_CONTA||[]).find(x => x.ID === id) || {};
+  modal(id ? 'Editar lançamento da conta corrente' : 'Novo lançamento na conta corrente',
+    '<div class="grade">'
+    + inp('gcData','Data', c.DATA || hoje(), '', 'date')
+    + inp('gcFicha','Ficha (opcional)', c.FICHA || '')
+    + inp('gcCliente','Cliente / histórico', c.CLIENTE || '', 'full')
+    + inp('gcCred','Crédito KN', c.CREDITO || '', '', 'text', 'inputmode="decimal"')
+    + inp('gcDeb','Débito KN', c.DEBITO || '', '', 'text', 'inputmode="decimal"')
+    + inp('gcSaldo','Saldo KN (deixe em branco para calcular)', c.SALDO || '', 'full', 'text', 'inputmode="decimal"')
+    + '<div class="check full"><input type="checkbox" id="gcDep"' + (ehDepositoGYF(c) ? ' checked' : '') + '>'
+      + '<label for="gcDep">É depósito do GYF para o escritório — entra no total depositado</label></div>'
+    + '<div class="campo full"><label for="gcObs">Observação</label>'
+      + '<textarea id="gcObs" rows="2">' + esc(c.OBS||'') + '</textarea></div>'
+    + '</div>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" onclick="gravarGYFConta(\'' + (id||'') + '\')">Salvar</button>', 'estreita');
+}
+async function gravarGYFConta(id){
+  if (bloqueiaConsulta()) return;
+  const cliente = tit(val('gcCliente'));
+  if (!cliente) return toast('Informe o cliente ou o histórico da linha.','erro');
+  const cred = n(val('gcCred')), deb = n(val('gcDeb'));
+  if (!cred && !deb) return toast('Informe o crédito ou o débito da linha.','erro');
+  const reg = {ID:id||'', DATA:val('gcData') || hoje(), CLIENTE:cliente, FICHA:val('gcFicha'),
+               CREDITO: cred ? rd(cred) : '', DEBITO: deb ? rd(deb) : '',
+               SALDO: String(val('gcSaldo')||'').trim() ? rd(n(val('gcSaldo'))) : '',
+               DEPOSITO: val('gcDep') ? 'SIM' : '', OBS:val('gcObs')};
+  fecharModal(); carregandoOn('Salvando…');
+  try{ await salvar('GYF_CONTA', reg); toast(id ? 'Lançamento atualizado.' : 'Lançamento incluído.','ok'); }
+  catch(e){ toast(e.message,'erro'); } finally{ carregandoOff(); }
+}
+function exportarGYFProcessos(){
+  const d = dadosGYFProcessos();
+  if (!d.L.length) return toast('Nada para exportar com estes filtros.','erro');
+  baixarExcel('gyf-processos',
+    ['Ficha','Data de entrada','Número do processo','Praça','Autor','Réu','Conciliação','Observação'],
+    d.L.map(p => [p.FICHA||'', dataBR(p.DATA_ENTRADA), p.PROCESSO||'', p.PRACA||'', p.AUTOR||'',
+                  p.REU||'', processoConciliado(p, d.set) ? 'Conciliado' : 'Falta conciliar', p.OBS||'']),
+    'Processos GYF');
+}
+function exportarGYFConta(){
+  const d = dadosGYFConta();
+  if (!d.L.length) return toast('Nada para exportar com estes filtros.','erro');
+  baixarExcel('gyf-conta-corrente',
+    ['Data','Cliente','Crédito KN','Débito KN','Saldo KN','Depósito do GYF','Ficha','Observação'],
+    d.L.map(c => [dataBR(c.DATA), c.CLIENTE||'', n(c.CREDITO) ? rd(n(c.CREDITO)) : '',
+                  n(c.DEBITO) ? rd(n(c.DEBITO)) : '', rd(c._saldo),
+                  ehDepositoGYF(c) ? 'SIM' : '', c.FICHA||'', c.OBS||'']),
+    'Conta corrente GYF');
+}
+
+/* ── Importar a lista de processos ou o extrato da conta corrente ──────────
+   Os dois aceitam planilha (xlsx/xls/csv) e PDF. No PDF, as colunas são
+   descobertas pela posição horizontal do cabeçalho: é o que separa o CRÉDITO
+   do DÉBITO quando a linha traz só um dos dois, como no extrato do GYF. */
+let IMPGYF = {tipo:'', linhas:[], nome:'', aviso:''};
+function formImportarGYF(tipo){
+  if (bloqueiaConsulta()) return;
+  IMPGYF = {tipo:tipo, linhas:[], nome:'', aviso:''};
+  const colunas = tipo === 'conta'
+    ? 'data, cliente (ou histórico), crédito KN, débito KN e saldo KN'
+    : 'ficha, data de entrada, número do processo, praça, autor e réu';
+  modal(tipo === 'conta' ? 'Importar conta corrente' : 'Importar processos em sociedade',
+    '<div class="solta" id="igySolta" ondragover="arrastouGYF(event,1)" ondragleave="arrastouGYF(event,0)" '
+    + 'ondrop="soltouGYF(event)" onclick="document.getElementById(\'igyArq\').click()">'
+    + '<b>Arraste o arquivo aqui</b><span class="mini">ou clique para escolher '
+    + '(.xlsx, .xls, .csv ou .pdf)</span></div>'
+    + '<input type="file" id="igyArq" accept=".xlsx,.xls,.csv,.txt,.pdf" style="display:none" '
+    + 'onchange="lerArquivoGYF(this)">'
+    + '<p class="mini">Colunas reconhecidas, em qualquer ordem: <b>' + colunas + '</b>. '
+    + 'A primeira linha deve ser o cabeçalho.'
+    + (tipo === 'conta'
+       ? ' No PDF do extrato, a linha que tem valor na coluna de crédito entra como crédito, e a da coluna '
+         + 'de débito como débito. Linhas de repasse, depósito ou crédito em conta já vêm marcadas como '
+         + 'depósito do GYF.'
+       : '')
+    + ' Nada é descartado por parecer repetido: reimportar o mesmo arquivo lança tudo de novo.</p>'
+    + '<div id="igyPrevia"></div>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" id="btnImpGYF" disabled onclick="confirmarImportGYF()">Importar</button>', 'larga');
+}
+function arrastouGYF(ev, entrou){
+  ev.preventDefault();
+  const e = document.getElementById('igySolta');
+  if (e && e.classList) e.classList[entrou ? 'add' : 'remove']('sobre');
+}
+function soltouGYF(ev){
+  ev.preventDefault(); arrastouGYF(ev, 0);
+  const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+  if (f) lerArquivoGYF({files:[f]});
+}
+async function lerArquivoGYF(inp){
+  const f = inp.files[0]; if (!f) return;
+  const cx = document.getElementById('igyPrevia');
+  if (cx) cx.innerHTML = '<p class="mini">Lendo o arquivo…</p>';
+  IMPGYF.nome = f.name;
+  try{
+    const nome = f.name.toLowerCase();
+    if (/\.pdf$/.test(nome)){
+      const linhas = await itensPDFGYF(f);
+      IMPGYF.linhas = IMPGYF.tipo === 'conta' ? parseGYFcontaPDF(linhas) : parseGYFprocessosPDF(linhas);
+    } else {
+      const rows = /\.(csv|txt)$/.test(nome) ? await tabelaDeCSV(await f.text()) : await tabelaDeExcel(f);
+      IMPGYF.linhas = IMPGYF.tipo === 'conta' ? parseGYFcontaTabela(rows) : parseGYFprocessosTabela(rows);
+    }
+    previaImportGYF();
+  }catch(e){
+    if (cx) cx.innerHTML = '<div class="erro">Não foi possível ler o arquivo: '+esc(e.message)+'</div>';
+  }
+}
+/* as linhas do PDF com a posição de cada pedaço de texto */
+async function itensPDFGYF(f){
+  if (typeof pdfjsLib === 'undefined') throw new Error('leitor de PDF indisponível — verifique a conexão.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const doc = await pdfjsLib.getDocument({data: await f.arrayBuffer()}).promise;
+  const linhas = [];
+  for (let p = 1; p <= doc.numPages; p++){
+    const c = await (await doc.getPage(p)).getTextContent();
+    const porY = [];
+    c.items.forEach(it => {
+      const t = String(it.str||'');
+      if (!t.trim()) return;
+      const y = it.transform[5], x = it.transform[4];
+      let l = porY.find(g => Math.abs(g.y - y) <= 3);
+      if (!l){ l = {y:y, itens:[]}; porY.push(l); }
+      l.itens.push({t:t.trim(), x:x});
+    });
+    porY.sort((a,b) => b.y - a.y)
+      .forEach(l => linhas.push(l.itens.sort((a,b) => a.x - b.x)));
+  }
+  return linhas;
+}
+const ehNumeroGYF = t => /^-?R?\$?\s?\d{1,3}(?:\.\d{3})*,\d{2}$|^-?\d+(?:[.,]\d+)?$/.test(String(t||'').trim());
+/* onde cada coluna começa, lido do cabeçalho do PDF */
+function colunasPDF(linhas, termos){
+  for (const l of linhas){
+    const achou = {};
+    l.forEach(it => {
+      const t = semAcento(it.t);
+      Object.keys(termos).forEach(k => {
+        if (achou[k] === undefined && termos[k].some(x => t.includes(x))) achou[k] = it.x;
+      });
+    });
+    if (Object.keys(achou).length >= 2) return achou;
+  }
+  return null;
+}
+function parseGYFcontaPDF(linhas){
+  const cols = colunasPDF(linhas, {cred:['credito'], deb:['debito'], saldo:['saldo']});
+  const out = [];
+  let saldoAnt = null;
+  linhas.forEach(l => {
+    const txt = l.map(i => i.t).join(' ');
+    const md = txt.match(/(\d{2}[\/.-]\d{2}[\/.-]\d{2,4})/);
+    if (!md) return;
+    // a data não é número de valor; o teste tem de ser da data inteira, senão
+    // um valor como "66.508,64" se parece com o começo de uma data e some
+    const ehData = t => /^\d{2}[\/.-]\d{2}[\/.-]\d{2,4}$/.test(String(t||'').trim());
+    const nums = l.filter(i => ehNumeroGYF(i.t) && !ehData(i.t));
+    if (!nums.length) return;
+    const hist = l.filter(i => !ehNumeroGYF(i.t) && !ehData(i.t))
+      .map(i => i.t).join(' ').replace(/\s+/g,' ').trim();
+    let cred = 0, deb = 0, saldo = null;
+    if (cols && cols.saldo !== undefined){
+      // cada número vai para a coluna mais próxima do seu fim
+      nums.forEach(it => {
+        const alvos = [['cred',cols.cred],['deb',cols.deb],['saldo',cols.saldo]]
+          .filter(a => a[1] !== undefined)
+          .sort((a,b) => Math.abs(it.x - a[1]) - Math.abs(it.x - b[1]));
+        const k = alvos[0][0];
+        if (k === 'saldo') saldo = numeroPlanilha(it.t);
+        else if (k === 'cred') cred = numeroPlanilha(it.t);
+        else deb = numeroPlanilha(it.t);
+      });
+    }
+    if (saldo === null){
+      // sem cabeçalho: o último número é o saldo e o sentido vem da variação
+      saldo = numeroPlanilha(nums[nums.length-1].t);
+      const mov = nums.length > 1 ? numeroPlanilha(nums[nums.length-2].t) : 0;
+      if (saldoAnt === null || saldo >= saldoAnt) cred = mov; else deb = mov;
+    }
+    if (!cred && !deb && saldoAnt !== null){
+      const dif = rd(saldo - saldoAnt);
+      if (dif > 0) cred = dif; else deb = Math.abs(dif);
+    }
+    saldoAnt = saldo;
+    if (!hist && !cred && !deb) return;
+    out.push({DATA: isoDe(md[1]), CLIENTE: tit(hist) || 'Lançamento',
+              CREDITO: rd(cred), DEBITO: rd(deb), SALDO: rd(saldo),
+              DEPOSITO: pareceDeposito(hist) ? 'SIM' : ''});
+  });
+  if (!out.length) throw new Error('nenhuma linha com data e valor foi encontrada no PDF.');
+  return out;
+}
+function parseGYFprocessosPDF(linhas){
+  const cols = colunasPDF(linhas, {ficha:['ficha'], data:['entrada','data'], proc:['processo','numero'],
+                                   praca:['praca','comarca','vara'], autor:['autor','reclamante','cliente'],
+                                   reu:['reu','reclamada','reclamado']});
+  if (!cols) throw new Error('cabeçalho não reconhecido no PDF. Use a planilha em Excel, ou confira se o '
+    + 'arquivo tem as colunas ficha, autor e réu.');
+  const chaves = Object.keys(cols);
+  const out = [];
+  linhas.forEach(l => {
+    const txt = l.map(i => i.t).join(' ');
+    if (chaves.some(k => semAcento(txt).startsWith(k))) return;      // o próprio cabeçalho
+    const cel = {};
+    l.forEach(it => {
+      const k = chaves.slice().sort((a,b) => Math.abs(it.x - cols[a]) - Math.abs(it.x - cols[b]))[0];
+      cel[k] = ((cel[k] || '') + ' ' + it.t).trim();
+    });
+    if (!cel.autor && !cel.ficha) return;
+    if (semAcento(cel.autor||'') === 'autor') return;
+    out.push({FICHA: (cel.ficha||'').trim(), DATA_ENTRADA: isoDe(cel.data||''),
+              PROCESSO: (cel.proc||'').trim(), PRACA: tit(cel.praca||''),
+              AUTOR: tit(cel.autor||''), REU: tit(cel.reu||'')});
+  });
+  if (!out.length) throw new Error('nenhum processo foi encontrado no PDF.');
+  return out;
+}
+function mapaColunasGYF(rows, alvos){
+  for (let r = 0; r < Math.min(12, rows.length); r++){
+    const cab = (rows[r]||[]).map(semAcento);
+    const mapa = {}, usadas = new Set();
+    alvos.forEach(([chave, termos]) => {
+      for (const termo of termos){
+        const i = cab.findIndex((c, idx) => !usadas.has(idx) && c && c.includes(termo));
+        if (i >= 0){ mapa[chave] = i; usadas.add(i); return; }
+      }
+    });
+    if (Object.keys(mapa).length >= 2) return {mapa, inicio: r + 1};
+  }
+  return null;
+}
+function parseGYFprocessosTabela(rows){
+  const m = mapaColunasGYF(rows, [
+    ['ficha', ['ficha','codigo','cod']],
+    ['data',  ['data de entrada','entrada','data']],
+    ['proc',  ['numero do processo','n do processo','processo','autos']],
+    ['praca', ['praca','comarca','vara','cidade']],
+    ['autor', ['autor','reclamante','cliente']],
+    ['reu',   ['reu','reclamada','reclamado','empresa']]
+  ]);
+  if (!m) throw new Error('cabeçalho não reconhecido. A planilha precisa das colunas ficha, data de entrada, '
+    + 'número do processo, praça, autor e réu.');
+  const pega = (l, k) => m.mapa[k] === undefined ? '' : String(l[m.mapa[k]] || '').trim();
+  const out = [];
+  for (let r = m.inicio; r < rows.length; r++){
+    const l = rows[r] || [];
+    const autor = tit(pega(l,'autor')), ficha = pega(l,'ficha');
+    if (!autor && !ficha && !pega(l,'proc')) continue;
+    out.push({FICHA:ficha, DATA_ENTRADA:isoDe(pega(l,'data')), PROCESSO:pega(l,'proc'),
+              PRACA:tit(pega(l,'praca')), AUTOR:autor, REU:tit(pega(l,'reu'))});
+  }
+  if (!out.length) throw new Error('nenhuma linha com dados foi encontrada na planilha.');
+  return out;
+}
+function parseGYFcontaTabela(rows){
+  const m = mapaColunasGYF(rows, [
+    ['data',  ['data']],
+    ['cred',  ['credito kn','credito','credito c']],
+    ['deb',   ['debito kn','debito']],
+    ['saldo', ['saldo kn','saldo']],
+    ['ficha', ['ficha']],
+    ['cli',   ['cliente','historico','descricao','nome']]
+  ]);
+  if (!m) throw new Error('cabeçalho não reconhecido. A planilha precisa das colunas data, cliente, '
+    + 'crédito KN, débito KN e saldo KN.');
+  const pega = (l, k) => m.mapa[k] === undefined ? '' : String(l[m.mapa[k]] || '').trim();
+  const out = [];
+  let saldoAnt = null;
+  for (let r = m.inicio; r < rows.length; r++){
+    const l = rows[r] || [];
+    const cli = String(pega(l,'cli')).trim();
+    let cred = numeroPlanilha(pega(l,'cred')), deb = numeroPlanilha(pega(l,'deb'));
+    const temSaldo = String(pega(l,'saldo')).trim() !== '';
+    const saldo = temSaldo ? numeroPlanilha(pega(l,'saldo')) : null;
+    if (!cli && !cred && !deb && !temSaldo) continue;
+    // planilha que só traz o saldo: o sentido vem da variação, como no PDF
+    if (!cred && !deb && saldo !== null && saldoAnt !== null){
+      const dif = rd(saldo - saldoAnt);
+      if (dif > 0) cred = dif; else deb = Math.abs(dif);
+    }
+    if (saldo !== null) saldoAnt = saldo;
+    out.push({DATA:isoDe(pega(l,'data')), CLIENTE:tit(cli) || 'Lançamento',
+              CREDITO:rd(cred), DEBITO:rd(deb), SALDO: saldo === null ? '' : rd(saldo),
+              FICHA:pega(l,'ficha'), DEPOSITO: pareceDeposito(cli) ? 'SIM' : ''});
+  }
+  if (!out.length) throw new Error('nenhuma linha com dados foi encontrada na planilha.');
+  return out;
+}
+function previaImportGYF(){
+  const L = IMPGYF.linhas || [];
+  const cx = document.getElementById('igyPrevia');
+  const bt = document.getElementById('btnImpGYF');
+  if (bt) bt.disabled = !L.length;
+  if (!cx) return;
+  if (!L.length){ cx.innerHTML = '<div class="erro">Nenhuma linha reconhecida no arquivo.</div>'; return; }
+  const amostra = L.slice(0, 8);
+  const tabela = IMPGYF.tipo === 'conta'
+    ? '<table class="densa"><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
+      + '<th class="num">Débito KN</th><th class="num">Saldo KN</th></tr></thead><tbody>'
+      + amostra.map(x => '<tr><td>'+dataBR(x.DATA)+'</td><td>'+esc(x.CLIENTE)
+        + (x.DEPOSITO === 'SIM' ? ' <span class="tag t-ok">depósito</span>' : '') + '</td>'
+        + '<td class="num">'+(n(x.CREDITO) ? nMoeda(x.CREDITO) : '—')+'</td>'
+        + '<td class="num">'+(n(x.DEBITO) ? nMoeda(x.DEBITO) : '—')+'</td>'
+        + '<td class="num">'+(String(x.SALDO)==='' ? '—' : nMoeda(x.SALDO))+'</td></tr>').join('')
+      + '</tbody></table>'
+    : '<table class="densa"><thead><tr><th>Ficha</th><th>Entrada</th><th>Processo</th><th>Praça</th>'
+      + '<th>Autor</th><th>Réu</th></tr></thead><tbody>'
+      + amostra.map(x => '<tr><td>'+esc(x.FICHA||'—')+'</td><td>'+(x.DATA_ENTRADA ? dataBR(x.DATA_ENTRADA) : '—')+'</td>'
+        + '<td>'+esc(x.PROCESSO||'—')+'</td><td>'+esc(x.PRACA||'—')+'</td>'
+        + '<td>'+esc(x.AUTOR||'—')+'</td><td>'+esc(x.REU||'—')+'</td></tr>').join('')
+      + '</tbody></table>';
+  const extra = IMPGYF.tipo === 'conta'
+    ? (function(){
+        const dep = L.filter(x => x.DEPOSITO === 'SIM').length;
+        const cred = rd(L.reduce((t,x) => t + n(x.CREDITO), 0));
+        const deb = rd(L.reduce((t,x) => t + n(x.DEBITO), 0));
+        return 'Crédito ' + moeda(cred) + ' · débito ' + moeda(deb)
+          + (dep ? ' · ' + dep + ' linha(s) marcada(s) como depósito do GYF' : '');
+      })()
+    : (function(){
+        const set = clientesConciliados();
+        const ok = L.filter(x => set.has(nomeChave(x.AUTOR))).length;
+        return ok + ' de ' + L.length + ' já aparecem na conta corrente';
+      })();
+  cx.innerHTML = '<p class="mini" style="margin:12px 0 6px"><b>' + L.length + ' linha(s)</b> reconhecida(s) em '
+    + esc(IMPGYF.nome) + '. ' + extra + (L.length > 8 ? ' Mostrando as 8 primeiras.' : '') + '</p>'
+    + '<div class="tw">' + tabela + '</div>';
+}
+async function confirmarImportGYF(){
+  if (bloqueiaConsulta()) return;
+  const L = IMPGYF.linhas || [];
+  if (!L.length) return toast('Nada para importar.','erro');
+  const aba = IMPGYF.tipo === 'conta' ? 'GYF_CONTA' : 'GYF_PROCESSOS';
+  const lote = L.map(x => ({aba, registro: Object.assign({ID: uid(IMPGYF.tipo === 'conta' ? 'gc' : 'gp')}, x)}));
+  fecharModal(); carregandoOn('Importando…');
+  try{
+    for (let i = 0; i < lote.length; i += 300){
+      carregandoOn('Importando… ' + Math.min(i+300, lote.length) + ' de ' + lote.length);
+      await salvarLote(lote.slice(i, i+300));
+    }
+    ABA = 'gyf'; SUB = IMPGYF.tipo === 'conta' ? 'conta' : 'processos';
+    toast(lote.length + (IMPGYF.tipo === 'conta' ? ' linha(s) importada(s).' : ' processo(s) importado(s).'),'ok');
+    render();
+  }catch(e){ toast(e.message,'erro'); } finally{ carregandoOff(); }
 }
 
 /* ══════════════════ EXEC ══════════════════
