@@ -133,6 +133,14 @@ tr.grifo{background:var(--brass-l)}
 /* Marcado no CPJ: coluna com as duas respostas. A resposta escolhida acende e
    tinge a célula — verde para SIM, vermelho para NÃO — para a coluna ser lida
    de cima a baixo de relance; sem resposta, os dois botões ficam apagados. */
+/* campos digitados na própria linha da conta corrente da GYF */
+input.emLinha{border:1px solid var(--line);border-radius:var(--r);padding:4px 7px;font:inherit;
+  font-size:12px;background:#fff;width:100%;min-width:0}
+input.emLinha:focus{outline:2px solid var(--pos);outline-offset:-1px}
+input.emLinha.conf{text-align:right;font-variant-numeric:tabular-nums}
+input.emLinha.naoBate{border-color:var(--neg);color:var(--neg);background:var(--neg-l)}
+th.confCel,td.confCel{width:110px}
+th.obsCel,td.obsCel{width:180px}
 /* autor que já apareceu na conta corrente da GYF: verde, para a lista ser
    lida de relance sem olhar a coluna de conciliação */
 .nomeOk{color:var(--pos)}
@@ -436,7 +444,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v17.7';
+const VERSAO_APP = 'v17.9';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1093,7 +1101,7 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'formVincularVarios','formJuntarCreditos','escolherManual','editarAntesDeVincular',
   'marcarNaoIdentificado','painelSemDados',
   'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ',
-  'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF', 'excluirImportGYF'];
+  'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF', 'excluirImportGYF', 'campoGYF'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -2870,12 +2878,20 @@ function contaGYFOrdenada(){
     || String(a.ID||'').localeCompare(String(b.ID||'')));
   const p = L.find(c => String(c.SALDO||'').trim() !== '');
   const inicial = p ? rd(n(p.SALDO) - n(p.CREDITO) + n(p.DEBITO)) : 0;
-  let saldo = inicial;
+  let base = inicial;
   L.forEach(c => {
-    saldo = rd(saldo + n(c.CREDITO) - n(c.DEBITO));
-    c._saldo = saldo;
+    /* o que a linha DEVERIA fechar, pela soma, partindo do saldo que a linha
+       anterior realmente fechou */
+    const calc = rd(base + n(c.CREDITO) - n(c.DEBITO));
     c._arq = String(c.SALDO||'').trim() === '' ? null : rd(n(c.SALDO));
-    c._difere = c._arq !== null && Math.abs(rd(c._arq - saldo)) >= 0.01;
+    c._calc = calc;
+    /* mostra o saldo do arquivo, que é o que o GYF fechou; só calcula quando a
+       linha não traz saldo nenhum (lançada à mão, ou planilha sem a coluna) */
+    c._saldo = c._arq !== null ? c._arq : calc;
+    c._difere = c._arq !== null && Math.abs(rd(c._arq - calc)) >= 0.01;
+    /* a conferência da próxima parte do saldo que esta linha fechou de fato:
+       assim uma linha torta não contamina todas as de baixo */
+    base = c._saldo;
   });
   return {L, inicial};
 }
@@ -2885,8 +2901,11 @@ function dadosGYFConta(){
   let L = o.L;
   const todos = L.length;
   const divergentes = L.filter(c => c._difere);
-  const maior = divergentes.reduce((m,c) => Math.max(m, Math.abs(rd(c._arq - c._saldo))), 0);
+  const maior = divergentes.reduce((m,c) => Math.max(m, Math.abs(rd(c._arq - c._calc))), 0);
   if (FILTROS.gyfDif === 'sim') L = L.filter(c => c._difere);
+  if (FILTROS.gyfDif === 'valor') L = L.filter(c => difConferido(c));
+  if (FILTROS.gyfDif === 'obs') L = L.filter(c => String(c.OBS||'').trim());
+  if (FILTROS.gyfMes) L = L.filter(c => String(c.DATA||'').slice(0,7) === FILTROS.gyfMes);
   if (FILTROS.gyfDe) L = L.filter(c => String(c.DATA||'') >= FILTROS.gyfDe);
   if (FILTROS.gyfAte) L = L.filter(c => String(c.DATA||'') <= FILTROS.gyfAte);
   if (busca) L = L.filter(c => casa(c, ['CLIENTE','FICHA','OBS'], busca));
@@ -2895,6 +2914,7 @@ function dadosGYFConta(){
     debito:  rd(L.reduce((t,c) => t + n(c.DEBITO), 0)),
     saldoFim: L.length ? L[L.length-1]._saldo : o.inicial,
     saldoGeral: o.L.length ? o.L[o.L.length-1]._saldo : o.inicial,
+    conferido: rd(L.reduce((t,c) => t + n(c.VALOR_CONFERIDO), 0)),
     depositado: rd(L.filter(ehDepositoGYF).reduce((t,c) => t + n(c.DEBITO), 0))};
 }
 /* O depósito do GYF para o escritório é um débito na conta: o saldo devido
@@ -2983,15 +3003,31 @@ function gyfConta(){
     + '<td class="num">'+(n(c.CREDITO) ? nMoeda(c.CREDITO) : '<span class="mini">—</span>')+'</td>'
     + '<td class="num">'+(n(c.DEBITO) ? nMoeda(c.DEBITO) : '<span class="mini">—</span>')+'</td>'
     + '<td class="num"><b>'+nMoeda(c._saldo)+'</b>'
-      + (c._difere ? ' <span class="difSaldo" title="No arquivo esta linha fechava em '
-          + esc(nMoeda(c._arq)) + ' — diferença de ' + esc(nMoeda(rd(c._arq - c._saldo))) + '">⚠</span>' : '')
+      + (c._difere ? ' <span class="difSaldo" title="Pela soma esta linha fecharia em '
+          + esc(nMoeda(c._calc)) + ' — diferença de ' + esc(nMoeda(rd(c._arq - c._calc))) + '">⚠</span>' : '')
       + '</td>'
     + '<td style="text-align:right;white-space:nowrap">'
     + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formGYFConta(\''+c.ID+'\')">Editar</button> ')
     + (podeExcluir() ? '<button class="btn sm per" onclick="apagarReg(\'GYF_CONTA\',\''+c.ID+'\',\''
         + jsArg(c.CLIENTE||'') + '\')">Excluir</button>' : '')
-    + seloAutoria(c) + '</td></tr>').join('')
-    : '<tr><td colspan="6">' + vazio(
+    + seloAutoria(c) + '</td>'
+    /* conferência manual, digitada na própria linha: o valor que a linha
+       deveria ter e uma observação livre */
+    + '<td class="confCel">' + (soLeitura()
+        ? (String(c.VALOR_CONFERIDO||'').trim() === '' ? '<span class="mini">—</span>' : nMoeda(c.VALOR_CONFERIDO))
+        : '<input id="conf_'+c.ID+'" class="emLinha conf'+(difConferido(c) ? ' naoBate' : '')+'" '
+          + 'inputmode="decimal" value="'
+          + (String(c.VALOR_CONFERIDO||'').trim() === '' ? '' : esc(nMoeda(c.VALOR_CONFERIDO))) + '" '
+          + 'title="' + (difConferido(c)
+              ? 'Diferente do valor da linha — diferença de ' + esc(moeda(difConferido(c)))
+              : 'Valor que a linha deveria ter') + '" '
+          + 'onchange="campoGYF(\''+c.ID+'\',\'VALOR_CONFERIDO\',this.value)">') + '</td>'
+    + '<td class="obsCel">' + (soLeitura()
+        ? (c.OBS ? esc(c.OBS) : '<span class="mini">—</span>')
+        : '<input class="emLinha obs" value="'+esc(c.OBS||'')+'" '
+          + 'onchange="campoGYF(\''+c.ID+'\',\'OBS\',this.value)">') + '</td>'
+    + '</tr>').join('')
+    : '<tr><td colspan="8">' + vazio(
         d.todos ? 'Nada com estes filtros' : 'Conta corrente vazia',
         d.todos ? 'Tente outra busca ou limpe os filtros.'
                 : 'Importe o extrato que o GYF mandou, em Excel ou PDF.') + '</td></tr>';
@@ -3004,37 +3040,52 @@ function gyfConta(){
     /* o aviso de divergência fica acima da tabela: é o primeiro que a pessoa
        tem de ver ao abrir a conta, antes de confiar no saldo */
     + (d.divergentes.length
-       ? '<div class="aviso"><b>' + d.divergentes.length + ' linha(s) com saldo diferente do arquivo.</b> '
-         + 'O saldo mostrado é o calculado — saldo anterior mais crédito menos débito. '
-         + 'A maior diferença é de ' + moeda(d.maiorDif) + '. '
+       ? '<div class="aviso"><b>' + d.divergentes.length + ' linha(s) em que a soma não fecha.</b> '
+         + 'O saldo mostrado é o do arquivo; nessas linhas ele não bate com saldo anterior mais crédito '
+         + 'menos débito. A maior diferença é de ' + moeda(d.maiorDif) + '. '
          + '<a href="#" onclick="setF(\'gyfDif\',\'sim\');return false">Ver só essas linhas</a>'
          + (FILTROS.gyfDif === 'sim'
             ? ' · <a href="#" onclick="setF(\'gyfDif\',\'\');return false">ver todas</a>' : '')
          + '</div>'
        : '')
     + '<div class="filtros">' + campoBusca('Cliente, ficha, observação…')
+    /* mês a mês é como o extrato chega do GYF: o filtro lista só os meses que
+       existem na conta, do mais novo para o mais velho */
+    + sel('gyfMes','Mês', [['','Todos os meses']].concat(
+        mesesGYF().slice().reverse().map(m => [m, mesBR(m).toUpperCase()])),
+        FILTROS.gyfMes||'', 'mes', 'onchange="setF(\'gyfMes\',this.value)"')
     + inp('gyfDe','De', FILTROS.gyfDe||'', '', 'date', 'onchange="setF(\'gyfDe\',this.value)"')
     + inp('gyfAte','até', FILTROS.gyfAte||'', '', 'date', 'onchange="setF(\'gyfAte\',this.value)"')
-    + sel('gyfDif','Conferência', [['','Todas as linhas'],['sim','Só as que não batem']],
+    + sel('gyfDif','Conferência', [['','Todas as linhas'],['sim','Saldo que não bate'],
+        ['valor','Valor conferido diferente'],['obs','Com observação']],
         FILTROS.gyfDif||'', '', 'onchange="setF(\'gyfDif\',this.value)"')
     + '<div class="campo limpar"><label>&nbsp;</label>'
       + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
     + '</div>'
     + '<div class="tw"><table><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
-    + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th></tr></thead>'
+    + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th>'
+    + '<th class="confCel">Valor conferido</th><th class="obsCel">Obs</th></tr></thead>'
     + '<tbody>'+linhas+'</tbody>'
     + '<tfoot><tr><th colspan="2">Total · saldo anterior '+nMoeda(d.inicial)+'</th>'
     + '<th class="num">'+nMoeda(d.credito)+'</th>'
-    + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th></tr></tfoot>'
+    + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th>'
+    + '<th class="num confCel">'+nMoeda(d.conferido)+'</th><th></th></tr></tfoot>'
     + '</table></div>'
     + aviso_teto(mostrar.length, d.L.length, true)
     + voltarTetoGYF(d.L.length)
-    + '<p class="mini">O saldo é <b>calculado</b>: saldo anterior mais o crédito, menos o débito. '
+    + '<p class="mini">O saldo mostrado é <b>o do arquivo importado</b>, como o GYF fechou. '
+    + 'Linha lançada à mão, ou planilha sem a coluna de saldo, tem o saldo calculado a partir da anterior. '
+    + 'O sistema confere cada linha pela soma (saldo anterior + crédito − débito) e, quando não fecha, '
+    + 'marca com ⚠ e mostra a diferença — a conferência continua, só não muda mais o número. '
     + 'O saldo anterior ao primeiro lançamento é ' + moeda(d.inicial) + ', deduzido do próprio extrato. '
-    + 'Quando o calculado não bate com o que veio no arquivo, a linha ganha um ⚠ com a diferença. '
     + 'A lista fica sempre em ordem de data, mesmo que o extrato seja importado depois com data '
-    + 'retroativa — nesse caso o saldo é refeito dali para baixo. '
-    + 'As linhas marcadas como <b>depósito do GYF</b> aparecem destacadas e somam o total depositado, no Resumo.</p>';
+    + 'retroativa — nesse caso a conferência da soma é refeita dali para baixo, e os saldos do arquivo '
+    + 'continuam como estão. '
+    + 'As linhas marcadas como <b>depósito do GYF</b> aparecem destacadas e somam o total depositado, no Resumo.</p>'
+    + '<p class="mini"><b>Valor conferido</b> e <b>Obs</b> são digitados direto na linha e gravados ao sair '
+    + 'do campo — servem para anotar o valor que a linha deveria ter e o que você apurou. Eles não mexem '
+    + 'no crédito, no débito nem no saldo, que continuam sendo o que veio do GYF. Quando o valor conferido '
+    + 'é diferente do valor da linha, o campo fica em vermelho.</p>';
 }
 /* ── Conferências do resumo ───────────────────────────────────────────────
    Dois buracos que só aparecem olhando o conjunto: um mês que nunca foi
@@ -3144,8 +3195,8 @@ function gyfResumo(){
     + '<p class="mini"><b>Depositado pelo GYF</b> soma os débitos das linhas marcadas como depósito. '
     + 'A importação marca sozinha as linhas cujo histórico fala em repasse, depósito, crédito em conta ou '
     + 'transferência; qualquer linha pode ser marcada ou desmarcada em Editar.</p>'
-    + '<p class="mini">O <b>saldo</b> é sempre o da última linha da conta corrente, calculado a partir do '
-    + 'saldo anterior.</p>'
+    + '<p class="mini">O <b>saldo</b> é sempre o da última linha da conta corrente, como veio no arquivo '
+    + 'importado.</p>'
     + '<p class="mini">Os <b>meses faltando</b> são os que não têm nenhuma linha entre o primeiro e o '
     + 'último mês lançado. Os <b>clientes repetidos</b> são agrupados pelo mesmo critério da conciliação: '
     + 'sem acento, sem maiúscula e sem o que estiver entre parênteses.</p></div>';
@@ -3236,9 +3287,43 @@ function exportarGYFConta(){
      'Depósito do GYF','Ficha','Observação'],
     d.L.map(c => [dataBR(c.DATA), c.CLIENTE||'', n(c.CREDITO) ? rd(n(c.CREDITO)) : '',
                   n(c.DEBITO) ? rd(n(c.DEBITO)) : '', rd(c._saldo),
-                  c._arq === null ? '' : c._arq, c._difere ? rd(c._arq - c._saldo) : '',
+                  c._calc, c._difere ? rd(c._arq - c._calc) : '',
                   ehDepositoGYF(c) ? 'SIM' : '', c.FICHA||'', c.OBS||'']),
     'Conta corrente GYF');
+}
+
+/* Campo digitado direto na linha da conta corrente. Grava sem redesenhar a
+   tela: a tabela some e volta a cada tecla salva se usar o caminho normal, e
+   quem está conferindo linha a linha perde o lugar. O valor conferido é o que
+   a linha DEVERIA ter — fica ao lado, sem mexer no crédito nem no débito, que
+   são o que veio do GYF. */
+function campoGYF(id, campo, valor){
+  if (bloqueiaConsulta()) return;
+  const reg = (DB.GYF_CONTA||[]).find(x => x.ID === id);
+  if (!reg) return toast('Essa linha saiu da lista. Atualize a tela.','erro');
+  const novo = campo === 'VALOR_CONFERIDO'
+    ? (String(valor||'').trim() === '' ? '' : rd(n(valor)))
+    : String(valor||'').trim();
+  if (String(reg[campo]||'') === String(novo||'')) return;
+  reg[campo] = novo;
+  invalidarIdx();
+  enfileirar([{aba:'GYF_CONTA', registro: Object.assign({}, reg)}], []);
+  pintarConferidoGYF(id);
+}
+/* o campo fica em vermelho quando o valor conferido não é o da linha */
+const difConferido = c => {
+  if (String(c.VALOR_CONFERIDO||'').trim() === '') return 0;
+  const mov = n(c.CREDITO) ? n(c.CREDITO) : n(c.DEBITO);
+  return rd(n(c.VALOR_CONFERIDO) - mov);
+};
+function pintarConferidoGYF(id){
+  const reg = (DB.GYF_CONTA||[]).find(x => x.ID === id);
+  const e = document.getElementById('conf_' + id);
+  if (!reg || !e || !e.classList) return;
+  e.classList[difConferido(reg) ? 'add' : 'remove']('naoBate');
+  e.title = difConferido(reg)
+    ? 'Diferente do valor da linha — diferença de ' + moeda(difConferido(reg))
+    : 'Valor que a linha deveria ter';
 }
 
 /* ── Histórico das importações ─────────────────────────────────────────────
