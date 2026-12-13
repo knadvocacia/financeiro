@@ -315,6 +315,14 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .solta{border:2px dashed var(--line);border-radius:10px;padding:22px 16px;text-align:center;cursor:pointer;background:var(--line2);display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
 .solta:hover,.solta.sobre{border-color:var(--brand);background:var(--surface)}
 .solta b{font-size:14px}
+/* a mesma área de soltar, do tamanho de uma linha de tabela */
+.solta.linha{display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;
+  padding:0;margin:0;border-width:1px;border-radius:6px;font-size:14px;color:var(--ink3);line-height:1}
+.solta.linha:hover,.solta.linha.sobre{color:var(--brand-d)}
+td.anexCel{white-space:nowrap}
+th.anexCel,td.anexCel{width:1%}
+td.anexCel .anexos{display:flex;align-items:center;gap:4px}
+td.anexCel .anexos a{text-decoration:none;font-size:14px}
 /* juntar categorias: a lista de origens abre em colunas, para dezenas de
    categorias caberem numa tela sem rolagem — o destino fica à direita */
 .gradeMover{display:grid;grid-template-columns:minmax(300px,2fr) minmax(220px,1fr);gap:14px}
@@ -453,7 +461,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.2';
+const VERSAO_APP = 'v18.3';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1110,7 +1118,8 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'formVincularVarios','formJuntarCreditos','escolherManual','editarAntesDeVincular',
   'marcarNaoIdentificado','painelSemDados',
   'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ',
-  'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF', 'excluirImportGYF', 'campoGYF'];
+  'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF', 'excluirImportGYF', 'campoGYF', 'enviarAnexosGYF', 'soltouAnexoGYF',
+  'pegouAnexoGYF'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -1230,6 +1239,62 @@ function render(){
       catch(_){}
     }
   }
+}
+/* ── Anexos arrastados para a linha da conta corrente ─────────────────────
+   Documentos e fotos do processo ficam na própria linha: arrasta e solta, ou
+   clica e escolhe. Vários de uma vez. O arquivo vai para o Drive pelo mesmo
+   caminho dos outros anexos do sistema, e a linha guarda a lista. */
+let ALVO_ANEXO_GYF = '';
+function arrastouAnexoGYF(ev, entrou){
+  ev.preventDefault();
+  const e = ev.currentTarget;
+  if (e && e.classList) e.classList[entrou ? 'add' : 'remove']('sobre');
+}
+function soltouAnexoGYF(ev, id){
+  arrastouAnexoGYF(ev, 0);
+  const fs = ev.dataTransfer && ev.dataTransfer.files;
+  if (fs && fs.length) enviarAnexosGYF(id, [...fs]);
+}
+function escolherAnexoGYF(id){
+  if (bloqueiaConsulta()) return;
+  ALVO_ANEXO_GYF = id;
+  const e = document.getElementById('arqGYF');
+  if (e){ e.value = ''; e.click(); }
+}
+function pegouAnexoGYF(inp){
+  const fs = inp && inp.files ? [...inp.files] : [];
+  if (fs.length && ALVO_ANEXO_GYF) enviarAnexosGYF(ALVO_ANEXO_GYF, fs);
+}
+async function enviarAnexosGYF(id, arquivos){
+  if (bloqueiaConsulta()) return;
+  const reg = (DB.GYF_CONTA||[]).find(x => x.ID === id);
+  if (!reg) return toast('Essa linha saiu da lista. Atualize a tela.','erro');
+  const lista = anexosDe(reg);
+  carregandoOn('Enviando ' + arquivos.length + ' arquivo(s)…');
+  try{
+    for (let i = 0; i < arquivos.length; i++){
+      carregandoOn('Enviando ' + (i+1) + ' de ' + arquivos.length + '…');
+      const url = await enviarAnexo(arquivos[i], 'GYF_CONTA', id);
+      lista.push(arquivos[i].name + '::' + url);
+    }
+    await salvarLoteRapido([{aba:'GYF_CONTA',
+      registro: Object.assign({}, reg, {ANEXO_URL: juntarAnexos(lista)})}]);
+    toast(arquivos.length + ' arquivo(s) anexado(s).','ok');
+  }catch(e){ toast('Não foi possível anexar: ' + e.message,'erro'); }
+  finally{ carregandoOff(); }
+}
+/* a célula da linha: quantos anexos há, e a área para soltar mais */
+function celulaAnexoGYF(c){
+  const lista = anexosDe(c);
+  const ver = lista.map((a,i) => '<a href="#" title="'+esc(nomeAnexo(a,i))+'" '
+    + 'onclick="verAnexo(\''+c.ID+'\','+i+');return false">📎</a>').join('');
+  if (soLeitura()) return '<td class="anexCel">' + (ver || '<span class="mini">—</span>') + '</td>';
+  return '<td class="anexCel"><div class="anexos">' + ver
+    + '<span class="solta linha" ondragover="arrastouAnexoGYF(event,1)" '
+    + 'ondragleave="arrastouAnexoGYF(event,0)" ondrop="soltouAnexoGYF(event,\''+c.ID+'\')" '
+    + 'onclick="escolherAnexoGYF(\''+c.ID+'\')" '
+    + 'title="Arraste documentos ou fotos aqui, ou clique para escolher">+</span>'
+    + '</div></td>';
 }
 /* Filtro de data: o campo de data só entrega um valor quando os três pedaços
    estão preenchidos, e até lá entrega vazio. Redesenhar a tela a cada um
@@ -3036,6 +3101,10 @@ const pracasGYF = () => [...new Set((DB.GYF_PROCESSOS||[]).map(p => p.PRACA).fil
   .sort((a,b) => String(a).localeCompare(String(b),'pt-BR'));
 function gyfConta(){
   const d = dadosGYFConta();
+  /* um único seletor de arquivo para a tela: quem recebe é a linha clicada */
+  const seletor = soLeitura() ? ''
+    : '<input type="file" id="arqGYF" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" '
+      + 'style="display:none" onchange="pegouAnexoGYF(this)">';
   /* na conta corrente o corte é pelo fim: o saldo corre de cima para baixo e
      o que interessa de imediato são os últimos lançamentos */
   const mostrar = semTetoGYF() ? d.L : d.L.slice(-TETO_GYF);
@@ -3068,8 +3137,9 @@ function gyfConta(){
         ? (c.OBS ? esc(c.OBS) : '<span class="mini">—</span>')
         : '<input class="emLinha obs" value="'+esc(c.OBS||'')+'" '
           + 'onchange="campoGYF(\''+c.ID+'\',\'OBS\',this.value)">') + '</td>'
+    + celulaAnexoGYF(c)
     + '</tr>').join('')
-    : '<tr><td colspan="8">' + vazio(
+    : '<tr><td colspan="9">' + vazio(
         d.todos ? 'Nada com estes filtros' : 'Conta corrente vazia',
         d.todos ? 'Tente outra busca ou limpe os filtros.'
                 : 'Importe o extrato que o GYF mandou, em Excel ou PDF.') + '</td></tr>';
@@ -3095,12 +3165,13 @@ function gyfConta(){
     + '</div>'
     + '<div class="tw"><table><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
     + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th>'
-    + '<th class="confCel">Valor conferido</th><th class="obsCel">Obs</th></tr></thead>'
+    + '<th class="confCel">Valor conferido</th><th class="obsCel">Obs</th>'
+    + '<th class="anexCel">Anexos</th></tr></thead>'
     + '<tbody>'+linhas+'</tbody>'
     + '<tfoot><tr><th colspan="2">Total · saldo anterior '+nMoeda(d.inicial)+'</th>'
     + '<th class="num">'+nMoeda(d.credito)+'</th>'
     + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th>'
-    + '<th class="num confCel">'+nMoeda(d.conferido)+'</th><th></th></tr></tfoot>'
+    + '<th class="num confCel">'+nMoeda(d.conferido)+'</th><th></th><th></th></tr></tfoot>'
     + '</table></div>'
     + aviso_teto(mostrar.length, d.L.length, true)
     + voltarTetoGYF(d.L.length)
@@ -3109,7 +3180,10 @@ function gyfConta(){
     + 'partir da anterior. A lista fica sempre em ordem de data, mesmo que o extrato seja importado depois '
     + 'com data retroativa. '
     + 'As linhas marcadas como <b>depósito do GYF</b> aparecem destacadas e somam o total depositado, no Resumo.</p>'
-    + '<p class="mini"><b>Valor conferido</b> e <b>Obs</b> são digitados direto na linha e gravados ao sair '
+    + seletor
+    + '<p class="mini"><b>Anexos</b>: arraste documentos ou fotos para o <b>+</b> da linha, ou clique nele '
+    + 'para escolher — vários de uma vez. O clipe abre cada um sem baixar. '
+    + '<b>Valor conferido</b> e <b>Obs</b> são digitados direto na linha e gravados ao sair '
     + 'do campo — servem para anotar o valor que a linha deveria ter e o que você apurou. Eles não mexem '
     + 'no crédito, no débito nem no saldo, que continuam sendo o que veio do GYF. Quando o valor conferido '
     + 'é diferente do valor da linha, o campo fica em vermelho.</p>';
@@ -8550,7 +8624,7 @@ const urlAbaAnexo = a => { const id = idDrive(urlAnexo(a));
 /* acha o anexo pelo ID do registro, seja de conta a pagar, a receber ou acordo */
 function acharAnexo(id, indice){
   const i = Number(indice);
-  const abas = ['CONTAS_PAGAR','CONTAS_RECEBER','LANCAMENTOS'];
+  const abas = ['CONTAS_PAGAR','CONTAS_RECEBER','LANCAMENTOS','GYF_CONTA'];
   for (let k = 0; k < abas.length; k++){
     const r = (DB[abas[k]]||[]).find(x => x.ID === id);
     if (!r) continue;
@@ -8587,7 +8661,8 @@ function verAnexo(id, indice){
 /* ── Anexos: o mesmo mecanismo para conta a pagar, conta a receber e lançamento ──
    Era preso a contas a pagar. O campo ANEXO_URL, a lista e a remoção são iguais
    nos três, então o que muda é só a aba. */
-const ABAS_ANEXO = {CONTAS_PAGAR:'conta', CONTAS_RECEBER:'conta a receber', LANCAMENTOS:'lançamento'};
+const ABAS_ANEXO = {CONTAS_PAGAR:'conta', CONTAS_RECEBER:'conta a receber', LANCAMENTOS:'lançamento',
+                    GYF_CONTA:'linha da conta corrente'};
 async function removerAnexo(aba, id, indice){
   if (bloqueiaExclusao()) return;
   const c = (DB[aba]||[]).find(x => x.ID === id); if (!c) return;
