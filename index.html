@@ -319,6 +319,14 @@ table.densa .btn.sm{padding:2px 8px;font-size:11px}
 .solta.linha{display:inline-flex;align-items:center;justify-content:center;width:26px;height:22px;
   padding:0;margin:0;border-width:1px;border-radius:6px;font-size:14px;color:var(--ink3);line-height:1}
 .solta.linha:hover,.solta.linha.sobre{color:var(--brand-d)}
+/* a linha conferida: verde quando o valor está certo, vermelha quando não */
+tr.vCerto>td{background:#e6f4ea}
+tr.vErrado>td{background:#fbe6e4}
+tr.grifo.vCerto>td{background:#dff0e4}
+tr.grifo.vErrado>td{background:#f7dfdc}
+th.confereCel,td.confereCel{width:134px}
+select.emLinha{border:1px solid var(--line);border-radius:var(--r);padding:4px 6px;font:inherit;
+  font-size:12px;background:#fff;width:100%;min-width:0}
 td.anexCel{white-space:nowrap}
 th.anexCel,td.anexCel{width:1%}
 td.anexCel .anexos{display:flex;align-items:center;gap:4px}
@@ -461,7 +469,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.3';
+const VERSAO_APP = 'v18.4';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -3006,6 +3014,9 @@ function dadosGYFConta(){
   const o = contaGYFOrdenada();
   let L = o.L;
   const todos = L.length;
+  if (FILTROS.gyfDif === 'certo') L = L.filter(c => confereGYF(c) === 'CORRETO');
+  if (FILTROS.gyfDif === 'errado') L = L.filter(c => confereGYF(c) === 'ERRADO');
+  if (FILTROS.gyfDif === 'nada') L = L.filter(c => !confereGYF(c));
   if (FILTROS.gyfDif === 'valor') L = L.filter(c => difConferido(c));
   if (FILTROS.gyfDif === 'obs') L = L.filter(c => String(c.OBS||'').trim());
   if (FILTROS.gyfMes) L = L.filter(c => String(c.DATA||'').slice(0,7) === FILTROS.gyfMes);
@@ -3109,7 +3120,8 @@ function gyfConta(){
      o que interessa de imediato são os últimos lançamentos */
   const mostrar = semTetoGYF() ? d.L : d.L.slice(-TETO_GYF);
   const linhas = mostrar.length ? mostrar.map(c =>
-    '<tr'+(ehDepositoGYF(c) ? ' class="grifo"' : '')+'>'
+    '<tr class="'+[ehDepositoGYF(c) ? 'grifo' : '', VALOR_CONFERE[confereGYF(c)] || '']
+      .filter(Boolean).join(' ')+'">'
     + '<td>'+(c.DATA ? dataBR(c.DATA) : '—')+'</td>'
     + '<td><b>'+esc(c.CLIENTE||'—')+'</b>'
       + (ehDepositoGYF(c) ? ' <span class="tag t-ok">depósito do GYF</span>' : '')
@@ -3122,6 +3134,16 @@ function gyfConta(){
     + (podeExcluir() ? '<button class="btn sm per" onclick="apagarReg(\'GYF_CONTA\',\''+c.ID+'\',\''
         + jsArg(c.CLIENTE||'') + '\')">Excluir</button>' : '')
     + seloAutoria(c) + '</td>'
+    /* a marca da conferência, que pinta a linha */
+    + '<td class="confereCel">' + (soLeitura()
+        ? (confereGYF(c) ? '<span class="tag '+(confereGYF(c) === 'CORRETO' ? 't-ok' : 't-ni')+'">'
+            + (confereGYF(c) === 'CORRETO' ? 'Correto' : 'Errado') + '</span>' : '<span class="mini">—</span>')
+        : '<select id="confere_'+c.ID+'" class="emLinha sel" '
+          + 'onchange="campoGYF(\''+c.ID+'\',\'CONFERE\',this.value)">'
+          + ['','CORRETO','ERRADO'].map(v => '<option value="'+v+'"'
+              + (confereGYF(c) === v ? ' selected' : '') + '>'
+              + (v === '' ? '—' : (v === 'CORRETO' ? 'Valor correto' : 'Valor errado')) + '</option>').join('')
+          + '</select>') + '</td>'
     /* conferência manual, digitada na própria linha: o valor que a linha
        deveria ter e uma observação livre */
     + '<td class="confCel">' + (soLeitura()
@@ -3139,7 +3161,7 @@ function gyfConta(){
           + 'onchange="campoGYF(\''+c.ID+'\',\'OBS\',this.value)">') + '</td>'
     + celulaAnexoGYF(c)
     + '</tr>').join('')
-    : '<tr><td colspan="9">' + vazio(
+    : '<tr><td colspan="10">' + vazio(
         d.todos ? 'Nada com estes filtros' : 'Conta corrente vazia',
         d.todos ? 'Tente outra busca ou limpe os filtros.'
                 : 'Importe o extrato que o GYF mandou, em Excel ou PDF.') + '</td></tr>';
@@ -3157,7 +3179,8 @@ function gyfConta(){
         FILTROS.gyfMes||'', 'mes', 'onchange="setF(\'gyfMes\',this.value)"')
     + inp('gyfDe','De', FILTROS.gyfDe||'', '', 'date', 'oninput="filtroData(\'gyfDe\',this.value)"')
     + inp('gyfAte','até', FILTROS.gyfAte||'', '', 'date', 'oninput="filtroData(\'gyfAte\',this.value)"')
-    + sel('gyfDif','Conferência', [['','Todas as linhas'],
+    + sel('gyfDif','Conferência', [['','Todas as linhas'],['certo','Valor correto'],
+        ['errado','Valor errado'],['nada','Ainda sem marca'],
         ['valor','Valor conferido diferente'],['obs','Com observação']],
         FILTROS.gyfDif||'', '', 'onchange="setF(\'gyfDif\',this.value)"')
     + '<div class="campo limpar"><label>&nbsp;</label>'
@@ -3165,12 +3188,14 @@ function gyfConta(){
     + '</div>'
     + '<div class="tw"><table><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
     + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th>'
+    + '<th class="confereCel">Conferência</th>'
     + '<th class="confCel">Valor conferido</th><th class="obsCel">Obs</th>'
     + '<th class="anexCel">Anexos</th></tr></thead>'
     + '<tbody>'+linhas+'</tbody>'
     + '<tfoot><tr><th colspan="2">Total · saldo anterior '+nMoeda(d.inicial)+'</th>'
     + '<th class="num">'+nMoeda(d.credito)+'</th>'
     + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th>'
+    + '<th class="confereCel"></th>'
     + '<th class="num confCel">'+nMoeda(d.conferido)+'</th><th></th><th></th></tr></tfoot>'
     + '</table></div>'
     + aviso_teto(mostrar.length, d.L.length, true)
@@ -3181,7 +3206,9 @@ function gyfConta(){
     + 'com data retroativa. '
     + 'As linhas marcadas como <b>depósito do GYF</b> aparecem destacadas e somam o total depositado, no Resumo.</p>'
     + seletor
-    + '<p class="mini"><b>Anexos</b>: arraste documentos ou fotos para o <b>+</b> da linha, ou clique nele '
+    + '<p class="mini"><b>Conferência</b>: marque a linha como <b>valor correto</b> e ela fica verde, ou '
+    + '<b>valor errado</b> e ela fica vermelha — o filtro ao lado separa as três situações. '
+    + '<b>Anexos</b>: arraste documentos ou fotos para o <b>+</b> da linha, ou clique nele '
     + 'para escolher — vários de uma vez. O clipe abre cada um sem baixar. '
     + '<b>Valor conferido</b> e <b>Obs</b> são digitados direto na linha e gravados ao sair '
     + 'do campo — servem para anotar o valor que a linha deveria ter e o que você apurou. Eles não mexem '
@@ -3388,6 +3415,8 @@ function exportarGYFConta(){
      'Depósito do GYF','Ficha','Observação'],
     d.L.map(c => [dataBR(c.DATA), c.CLIENTE||'', n(c.CREDITO) ? rd(n(c.CREDITO)) : '',
                   n(c.DEBITO) ? rd(n(c.DEBITO)) : '', rd(c._saldo),
+                  confereGYF(c) === 'CORRETO' ? 'Valor correto'
+                    : (confereGYF(c) === 'ERRADO' ? 'Valor errado' : ''),
                   String(c.VALOR_CONFERIDO||'').trim() === '' ? '' : rd(n(c.VALOR_CONFERIDO)),
                   ehDepositoGYF(c) ? 'SIM' : '', c.FICHA||'', c.OBS||'']),
     'Conta corrente GYF');
@@ -3409,7 +3438,7 @@ function campoGYF(id, campo, valor){
   reg[campo] = novo;
   invalidarIdx();
   enfileirar([{aba:'GYF_CONTA', registro: Object.assign({}, reg)}], []);
-  pintarConferidoGYF(id);
+  if (campo === 'CONFERE') pintarLinhaGYF(id); else pintarConferidoGYF(id);
 }
 /* o campo fica em vermelho quando o valor conferido não é o da linha */
 const difConferido = c => {
@@ -3417,6 +3446,23 @@ const difConferido = c => {
   const mov = n(c.CREDITO) ? n(c.CREDITO) : n(c.DEBITO);
   return rd(n(c.VALOR_CONFERIDO) - mov);
 };
+/* Valor correto ou errado: a marca que a pessoa dá para a linha depois de
+   conferir com o GYF. Pinta a linha inteira, verde ou vermelha, para o estado
+   da conferência ser visto de relance ao descer a lista. */
+const VALOR_CONFERE = {CORRETO:'vCerto', ERRADO:'vErrado'};
+const confereGYF = c => {
+  const v = String((c && c.CONFERE) || '').trim().toUpperCase();
+  return VALOR_CONFERE[v] ? v : '';
+};
+function pintarLinhaGYF(id){
+  const e = document.getElementById('confere_' + id);
+  const tr = e && e.closest ? e.closest('tr') : null;
+  if (!tr || !tr.classList) return;
+  const reg = (DB.GYF_CONTA||[]).find(x => x.ID === id);
+  tr.classList.remove('vCerto','vErrado');
+  const cls = VALOR_CONFERE[confereGYF(reg)];
+  if (cls) tr.classList.add(cls);
+}
 function pintarConferidoGYF(id){
   const reg = (DB.GYF_CONTA||[]).find(x => x.ID === id);
   const e = document.getElementById('conf_' + id);
