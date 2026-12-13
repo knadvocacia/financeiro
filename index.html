@@ -469,7 +469,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.4';
+const VERSAO_APP = 'v18.5';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -2987,12 +2987,43 @@ function dadosGYFProcessos(){
    primeira linha menos o que ela movimentou), para a coluna continuar batendo
    com o extrato de onde ela veio. */
 const ordemGYF = c => String(c.ORDEM||'') === '' ? 0 : n(c.ORDEM);
+/* Cada arquivo importado é um bloco, e dentro do bloco vale a ordem das linhas
+   do próprio arquivo — não a data de cada uma. É assim que o Saldo KN fica
+   certo: o extrato do GYF tem várias linhas no mesmo dia, e o saldo corre na
+   ordem em que ele as escreveu, não em ordem de data.
+   Os blocos entre si ficam pela data mais antiga de cada arquivo, para um mês
+   importado depois entrar no lugar dele e não no fim da lista. */
+function refLotesGYF(){
+  const m = new Map();
+  (DB.GYF_CONTA||[]).forEach(c => {
+    const l = String(c.LOTE||'').trim();
+    if (!l) return;
+    const d = String(c.DATA||'');
+    const g = m.get(l) || {data:'', quando:''};
+    if (d && (!g.data || d < g.data)) g.data = d;
+    const q = String(c.IMPORTADO_EM || c.CRIADO_EM || '');
+    if (q && (!g.quando || q < g.quando)) g.quando = q;
+    m.set(l, g);
+  });
+  return m;
+}
 function contaGYFOrdenada(){
-  const L = (DB.GYF_CONTA||[]).slice().sort((a,b) =>
-    String(a.DATA||'').localeCompare(String(b.DATA||''))
-    || String(a.IMPORTADO_EM||a.CRIADO_EM||'').localeCompare(String(b.IMPORTADO_EM||b.CRIADO_EM||''))
-    || (ordemGYF(a) - ordemGYF(b))
-    || String(a.ID||'').localeCompare(String(b.ID||'')));
+  const ref = refLotesGYF();
+  /* linha solta, lançada à mão, vale pela própria data */
+  const chave = c => {
+    const l = String(c.LOTE||'').trim();
+    const r = l ? ref.get(l) : null;
+    return {data: (r && r.data) || String(c.DATA||''), quando: (r && r.quando) || '', lote:l};
+  };
+  const L = (DB.GYF_CONTA||[]).slice().sort((a,b) => {
+    const x = chave(a), y = chave(b);
+    return String(x.data).localeCompare(String(y.data))
+      || String(x.quando).localeCompare(String(y.quando))
+      || String(x.lote).localeCompare(String(y.lote))
+      || (ordemGYF(a) - ordemGYF(b))
+      || String(a.DATA||'').localeCompare(String(b.DATA||''))
+      || String(a.ID||'').localeCompare(String(b.ID||''));
+  });
   const p = L.find(c => String(c.SALDO||'').trim() !== '');
   const inicial = p ? rd(n(p.SALDO) - n(p.CREDITO) + n(p.DEBITO)) : 0;
   /* O saldo é o do arquivo, e ponto: é o número que o GYF fechou e com o qual
@@ -3202,8 +3233,9 @@ function gyfConta(){
     + voltarTetoGYF(d.L.length)
     + '<p class="mini">O saldo mostrado é <b>o do arquivo importado</b>, como o GYF fechou — o sistema não '
     + 'recalcula nem corrige. Linha lançada à mão, ou planilha sem a coluna de saldo, tem o saldo somado a '
-    + 'partir da anterior. A lista fica sempre em ordem de data, mesmo que o extrato seja importado depois '
-    + 'com data retroativa. '
+    + 'partir da anterior. Cada arquivo importado fica como um bloco, na ordem das linhas do próprio '
+    + 'arquivo — é o que faz o saldo correr certo, já que o extrato traz várias linhas no mesmo dia. '
+    + 'Os arquivos entre si ficam em ordem de data, então um mês importado depois entra no lugar dele. '
     + 'As linhas marcadas como <b>depósito do GYF</b> aparecem destacadas e somam o total depositado, no Resumo.</p>'
     + seletor
     + '<p class="mini"><b>Conferência</b>: marque a linha como <b>valor correto</b> e ela fica verde, ou '
