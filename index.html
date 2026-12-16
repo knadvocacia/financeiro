@@ -469,7 +469,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.5';
+const VERSAO_APP = 'v18.6';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -4764,6 +4764,15 @@ const aguardaHomolog = lancId => String((lancDe(lancId)||{}).HOMOLOG||'').toUppe
 const lancsAguardando = () => (DB.LANCAMENTOS||[]).filter(l => aguardaHomolog(l.ID) && !emExecucao(l.ID));
 /* acordo homologado, esperando o juízo liberar a guia de levantamento */
 const aguardaGuia = lancId => String((lancDe(lancId)||{}).GUIA||'').toUpperCase() === 'SIM';
+/* Aguardar a guia é da PARCELA, não da pasta inteira: a guia de levantamento
+   sai por crédito, e as parcelas seguintes continuam a vencer normalmente —
+   marcar uma não pode tirar as outras das listas.
+   A marca antiga, que ficava no lançamento, continua valendo para todas as
+   parcelas daquela pasta: quem marcou antes desta mudança não perde nada, e
+   ao liberar, a pasta sai da suspensão e cada parcela volta por si. */
+const parcAguardaGuia = p => !!p
+  && (String(p.GUIA||'').toUpperCase() === 'SIM' || aguardaGuia(p.LANC_ID));
+const parcDeGuia = id => (DB.PARCELAS||[]).find(x => x.ID === id) || {};
 const lancsAguardandoGuia = () => (DB.LANCAMENTOS||[])
   .filter(l => aguardaGuia(l.ID) && !emExecucao(l.ID) && !aguardaHomolog(l.ID));
 function lancDoCP(c){
@@ -4784,7 +4793,12 @@ const cpDeParcelaRecebida = c => {
 };
 const cpEmExecucao = c => !cpDeParcelaRecebida(c) && emExecucao(lancDoCP(c));
 const cpAguardando = c => !cpDeParcelaRecebida(c) && aguardaHomolog(lancDoCP(c));
-const cpAguardandoGuia = c => !cpDeParcelaRecebida(c) && aguardaGuia(lancDoCP(c));
+/* o repasse segue a parcela de onde nasceu; sem parcela, segue a pasta */
+const cpAguardandoGuia = c => {
+  if (cpDeParcelaRecebida(c)) return false;
+  const p = c && c.PARCELA_ID ? parcDe(c.PARCELA_ID) : null;
+  return p ? parcAguardaGuia(p) : aguardaGuia(lancDoCP(c));
+};
 const lancsEmExecucao = () => (DB.LANCAMENTOS||[]).filter(l => emExecucao(l.ID));
 /* Pagar significa que os dados do cliente chegaram: a conta sai da lista de
    sem dados bancários na hora, mesmo que a marca ainda esteja gravada nela.
@@ -4826,58 +4840,78 @@ function repassesDoProcesso(cp){
     .filter(x => x.STATUS !== 'Pago' && ehRepasse(x) && lancDoCP(x) === lanc);
 }
 
-/* marca a pasta como aguardando a guia de levantamento: o acordo já foi
-   homologado, mas o dinheiro só sai quando o juízo liberar a guia */
-function marcarGuia(lancId){
-  const l = lancDe(lancId);
-  if (!l.ID) return toast('Lançamento não encontrado.','erro');
-  if (aguardaGuia(lancId)) return formLiberarGuia(lancId);
-  if (emExecucao(lancId)) return toast('Esta pasta está em execução. Tire-a da execução antes.','erro');
-  if (aguardaHomolog(lancId)) return toast('Esta pasta aguarda homologação. Confirme a homologação antes.','erro');
-  const parc = (DB.PARCELAS||[]).filter(p => p.LANC_ID === lancId && p.STATUS !== 'Recebida');
-  const cps = (DB.CONTAS_PAGAR||[]).filter(c => c.STATUS !== 'Pago' && lancDoCP(c) === lancId);
+/* Marca UMA parcela como aguardando a guia de levantamento: o acordo já foi
+   homologado, mas o dinheiro daquele crédito só sai quando o juízo liberar a
+   guia. As outras parcelas do acordo seguem o calendário delas. */
+function marcarGuia(parcId){
+  const p = parcDeGuia(parcId);
+  if (!p.ID) return toast('Parcela não encontrada.','erro');
+  const l = lancDe(p.LANC_ID);
+  if (parcAguardaGuia(p)) return formLiberarGuia(parcId);
+  if (emExecucao(p.LANC_ID)) return toast('Esta pasta está em execução. Tire-a da execução antes.','erro');
+  if (aguardaHomolog(p.LANC_ID)) return toast('Esta pasta aguarda homologação. Confirme a homologação antes.','erro');
+  const cps = (DB.CONTAS_PAGAR||[]).filter(c => c.STATUS !== 'Pago' && c.PARCELA_ID === p.ID);
+  const outras = (DB.PARCELAS||[]).filter(x => x.LANC_ID === p.LANC_ID && x.ID !== p.ID
+    && x.STATUS !== 'Recebida' && !parcAguardaGuia(x)).length;
   const soma = arr => arr.reduce((s,x) => s + n(x.VALOR), 0);
   modal('Aguardando liberação de guia — ' + (l.PASTA || '—'),
     '<p>' + pastaCliente(l.PASTA, l.CLIENTE) + (l.N_PROCESSO ? '<div class="mini">'+esc(l.N_PROCESSO)+'</div>' : '') + '</p>'
-    + '<p style="margin-top:10px">O acordo está homologado, mas a guia de levantamento ainda não foi liberada. '
-    + 'Enquanto espera, saem das listas:</p>'
+    + '<p style="margin-top:10px">Sai das listas <b>só esta parcela</b>: '
+    + esc(p.TIPO + (n(p.NUM) > 0 ? ' ' + n(p.NUM) : '')) + ', vencimento ' + dataBR(p.VENCIMENTO)
+    + ', ' + moeda(p.VALOR) + '.</p>'
     + '<div class="tw" style="margin-top:8px"><table class="densa"><tbody>'
-    + '<tr><td>Parcelas em contas a receber</td><td class="num">'+parc.length+'</td>'
-      + '<td class="num">'+nMoeda(soma(parc))+'</td></tr>'
-    + '<tr><td>Repasses em contas a pagar</td><td class="num">'+cps.length+'</td>'
+    + '<tr><td>Repasse ao cliente desta parcela</td><td class="num">'+cps.length+'</td>'
       + '<td class="num">'+nMoeda(soma(cps))+'</td></tr>'
+    + '<tr><td>Demais parcelas do acordo, que continuam nas listas</td>'
+      + '<td class="num" colspan="2">'+outras+'</td></tr>'
     + '</tbody></table></div>'
     + '<div class="campo" style="margin-top:12px"><label for="guObs">Observações (opcional)</label>'
     + '<textarea id="guObs" rows="2" placeholder="data do pedido, número do alvará, o que falta…"></textarea></div>'
-    + '<p class="mini">Nada é apagado: tudo fica na lista de acordos aguardando guia, na aba Contas a receber, '
-    + 'e volta assim que a guia for liberada.</p>',
+    + '<p class="mini">Nada é apagado: a parcela fica na lista de acordos aguardando guia, na aba Contas a '
+    + 'receber, e volta assim que a guia for liberada. Ela continua aparecendo no Vincular da conciliação.</p>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
-    + '<button class="btn" onclick="gravarGuia(\''+lancId+'\',1)">Marcar como aguardando guia</button>', 'estreita');
+    + '<button class="btn" onclick="gravarGuia(\''+parcId+'\',1)">Marcar como aguardando guia</button>', 'estreita');
 }
-function formLiberarGuia(lancId){
-  const l = lancDe(lancId);
-  const parc = (DB.PARCELAS||[]).filter(p => p.LANC_ID === lancId && p.STATUS !== 'Recebida');
+function formLiberarGuia(parcId){
+  const p = parcDeGuia(parcId);
+  const l = lancDe(p.LANC_ID);
+  /* marca antiga, no lançamento: liberar ali devolve a pasta inteira */
+  const naPasta = String(p.GUIA||'').toUpperCase() !== 'SIM' && aguardaGuia(p.LANC_ID);
+  const irmas = (DB.PARCELAS||[]).filter(x => x.LANC_ID === p.LANC_ID && x.STATUS !== 'Recebida').length;
   modal('Guia liberada — ' + (l.PASTA || '—'),
     '<p>' + pastaCliente(l.PASTA, l.CLIENTE) + '</p>'
-    + '<p style="margin-top:10px">Aguardando a guia desde <b>'+dataBR(l.GUIA_DATA)+'</b>.'
-    + (l.GUIA_OBS ? '<div class="mini" style="margin-top:6px">'+esc(l.GUIA_OBS)+'</div>' : '') + '</p>'
-    + '<p class="mini" style="margin-top:10px">Confirmando, as <b>'+parc.length+'</b> parcela(s) voltam para contas a receber '
-    + 'e os repasses voltam para contas a pagar.</p>',
+    + '<p style="margin-top:10px">' + esc(p.TIPO + (n(p.NUM) > 0 ? ' ' + n(p.NUM) : ''))
+    + ', vencimento ' + dataBR(p.VENCIMENTO) + ', ' + moeda(p.VALOR) + '.<br>'
+    + 'Aguardando a guia desde <b>'+dataBR(naPasta ? l.GUIA_DATA : p.GUIA_DATA)+'</b>.'
+    + ((naPasta ? l.GUIA_OBS : p.GUIA_OBS)
+       ? '<div class="mini" style="margin-top:6px">'+esc(naPasta ? l.GUIA_OBS : p.GUIA_OBS)+'</div>' : '') + '</p>'
+    + '<p class="mini" style="margin-top:10px">'
+    + (naPasta
+       ? 'Esta pasta foi marcada inteira, antes de a marca passar a ser por parcela. Confirmando, as <b>'
+         + irmas + '</b> parcela(s) em aberto voltam para contas a receber.'
+       : 'Confirmando, esta parcela volta para contas a receber e o repasse dela volta para contas a pagar.')
+    + '</p>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
-    + '<button class="btn ok" onclick="gravarGuia(\''+lancId+'\',0)">Guia liberada — voltar para as listas</button>', 'estreita');
+    + '<button class="btn ok" onclick="gravarGuia(\''+parcId+'\',0)">Guia liberada — voltar para as listas</button>',
+    'estreita');
 }
-function gravarGuia(lancId, entrar){
-  const l = lancDe(lancId); if (!l.ID) return;
+function gravarGuia(parcId, entrar){
+  const p = parcDeGuia(parcId); if (!p.ID) return;
+  const l = lancDe(p.LANC_ID);
   const obs = entrar ? val('guObs') : '';
   fecharModal();
-  salvarLoteRapido([{aba:'LANCAMENTOS', registro: Object.assign({}, l, {
+  const lote = [{aba:'PARCELAS', registro: Object.assign({}, p, {
     GUIA: entrar ? 'SIM' : '',
     GUIA_DATA: entrar ? hoje() : '',
-    GUIA_OBS: entrar ? obs : '' })}]);
-  toast(entrar ? 'Pasta ' + (l.PASTA||'') + ' aguardando liberação de guia — saiu de contas a receber e a pagar.'
-               : 'Guia liberada — pasta ' + (l.PASTA||'') + ' voltou para as listas.', 'ok');
+    GUIA_OBS: entrar ? obs : '' })}];
+  // liberar uma pasta marcada pelo modo antigo tira a marca de lá também
+  if (!entrar && aguardaGuia(p.LANC_ID))
+    lote.push({aba:'LANCAMENTOS', registro: Object.assign({}, l, {GUIA:'', GUIA_DATA:'', GUIA_OBS:''})});
+  salvarLoteRapido(lote);
+  const nome = (l.PASTA ? 'pasta ' + l.PASTA + ', ' : '') + p.TIPO + (n(p.NUM) > 0 ? ' ' + n(p.NUM) : '');
+  toast(entrar ? nome + ' aguardando liberação de guia — saiu de contas a receber e a pagar.'
+               : 'Guia liberada — ' + nome + ' voltou para as listas.', 'ok');
 }
-
 /* ── lista dos acordos que esperam a guia ── */
 /* ── Acordos suspensos: aguardando homologação e aguardando guia ───────────
    As duas telas são a mesma coisa com outro rótulo, então são uma função só:
@@ -4954,13 +4988,76 @@ function relatorioSuspensos(c){
           + (t ? '<p class="mini">Mostrando <b>'+linhas.length+'</b> de '+todas.length
                  + ' — os cartões acima continuam somando a lista inteira.</p>' : ''));
 }
+/* as parcelas que esperam guia — uma linha por parcela, não por pasta, porque
+   a marca é de cada crédito */
+function parcelasAguardandoGuia(){
+  return (DB.PARCELAS||[])
+    .filter(p => p.STATUS !== 'Recebida' && parcAguardaGuia(p)
+              && !emExecucao(p.LANC_ID) && !aguardaHomolog(p.LANC_ID))
+    .map(p => {
+      const l = lancDe(p.LANC_ID);
+      const naPasta = String(p.GUIA||'').toUpperCase() !== 'SIM';
+      const desde = naPasta ? (l.GUIA_DATA || '') : (p.GUIA_DATA || '');
+      return {p, l, naPasta, desde, obs: naPasta ? (l.GUIA_OBS||'') : (p.GUIA_OBS||''),
+              dias: desde ? Math.round(diasEntre(desde, hoje())) : 0,
+              pagar: rd((DB.CONTAS_PAGAR||[]).filter(c => c.PARCELA_ID === p.ID && c.STATUS !== 'Pago')
+                .reduce((sm,c) => sm + n(c.VALOR), 0))};
+    })
+    .sort((a,b) => String(a.desde).localeCompare(String(b.desde))
+                || String(a.l.PASTA||'').localeCompare(String(b.l.PASTA||''),'pt-BR')
+                || (n(a.p.NUM) - n(b.p.NUM)));
+}
 function relatorioGuia(){
-  return relatorioSuspensos({
-    lista: lancsAguardandoGuia, data:'GUIA_DATA', obs:'GUIA_OBS', busca:'guBusca',
-    kpi:'Aguardando guia', colData:'Aguardando desde', botao:'Guia liberada', acao:'marcarGuia',
-    volta:'assim que a guia for liberada',
-    vazioT:'Nenhum acordo aguardando guia',
-    vazioS:'Use o botão 📄 em contas a receber para marcar uma pasta cuja guia de levantamento ainda não saiu.'});
+  const todas = parcelasAguardandoGuia();
+  const t = String(FILTROS.guBusca || '').trim();
+  const L = todas.filter(x => casa(x.l, ['PASTA','CLIENTE','N_PROCESSO','PRACA','DOC'], t) || contem(x.obs, t));
+  if (!todas.length) return '<div class="card>'.replace('>','"') + vazio('Nenhuma parcela aguardando guia',
+      'Use o botão 📄 em contas a receber para marcar a parcela cuja guia de levantamento ainda não saiu.')
+    + '</div>';
+  const geralRec = rd(todas.reduce((sm,x) => sm + n(x.p.VALOR), 0));
+  const geralPag = rd(todas.reduce((sm,x) => sm + x.pagar, 0));
+  const maisVelho = todas.slice().sort((a,b) => b.dias - a.dias)[0];
+  const pastas = new Set(todas.map(x => x.l.ID)).size;
+  return '<div class="kpis">'
+    + kpi('Aguardando guia', todas.length, 'parcela(s) em ' + pastas + ' pasta(s)', 'b')
+    + kpi('A receber suspenso', moeda(geralRec), 'parcelas fora de contas a receber', 'd')
+    + kpi('A pagar suspenso', moeda(geralPag), 'repasses fora de contas a pagar', '')
+    + kpi('Mais antiga', maisVelho ? maisVelho.dias + ' dias' : '—',
+          'esperando desde ' + (maisVelho && maisVelho.desde ? dataBR(maisVelho.desde) : '—'), 'n')
+    + '</div>'
+    + '<p class="mini" style="margin:-6px 0 14px">A espera é <b>de cada parcela</b>: as outras do mesmo acordo '
+    + 'seguem em contas a receber. Nada foi apagado — a parcela e o repasse dela voltam para as listas assim '
+    + 'que a guia for liberada, e ela continua aparecendo no Vincular da conciliação.</p>'
+    + '<div class="filtros">' + campoTexto('guBusca', 'Buscar', 'pasta, cliente, processo ou praça…')
+    + botaoLimpar(['guBusca']) + '</div>'
+    + (!L.length
+        ? '<div class="card">' + vazio('Nada encontrado',
+            'Nenhuma das ' + todas.length + ' parcela(s) desta lista casa com "' + t + '".') + '</div>'
+        : '<div class="card"><div class="tw"><table class="densa"><thead><tr>'
+          + '<th>Pasta</th><th>Cliente</th><th>Parcela</th><th>Aguardando desde</th>'
+          + '<th class="num">A receber</th><th class="num">A pagar</th><th></th></tr></thead><tbody>'
+          + L.map(x => '<tr><td><b>'+esc(x.l.PASTA || '—')+'</b>'
+              + (x.l.N_PROCESSO ? '<div class="mini">'+esc(x.l.N_PROCESSO)+'</div>' : '')+'</td>'
+            + '<td>'+esc(x.l.CLIENTE || '—')
+              + (x.l.PRACA ? '<div class="mini">'+esc(x.l.PRACA)+'</div>' : '')
+              + (x.obs ? '<div class="mini" style="color:var(--brass)">'+esc(x.obs)+'</div>' : '')+'</td>'
+            + '<td>'+esc(x.p.TIPO + (n(x.p.NUM) > 0 ? ' ' + n(x.p.NUM) : ''))
+              + '<div class="mini">vence '+dataBR(x.p.VENCIMENTO)+'</div>'
+              + (x.naPasta ? '<div class="mini">pasta marcada inteira</div>' : '')+'</td>'
+            + '<td>'+(x.desde ? dataBR(x.desde) : '—')
+              + (x.dias > 0 ? '<div class="mini">'+x.dias+' dia(s)</div>' : '')+'</td>'
+            + '<td class="num">'+nMoeda(x.p.VALOR)+'</td>'
+            + '<td class="num">'+nMoeda(x.pagar)+'</td>'
+            + '<td style="text-align:right;white-space:nowrap">'
+            + '<button class="btn sm ok" onclick="marcarGuia(\''+x.p.ID+'\')">Guia liberada</button> '
+            + '<button class="btn sm sec" onclick="verParcelas(\''+x.l.ID+'\')">Ver pasta</button> '
+            + '<button class="btn sm sec" onclick="formLanc(\''+x.l.ID+'\')">Editar</button></td></tr>').join('')
+          + '</tbody>'
+          + rodapeTotal(L.length, t ? 'Total do filtro' : 'Totais', 4,
+              [rd(L.reduce((sm,x) => sm + n(x.p.VALOR), 0)), rd(L.reduce((sm,x) => sm + x.pagar, 0))], 1)
+          + '</table></div></div>'
+          + (t ? '<p class="mini">Mostrando <b>'+L.length+'</b> de '+todas.length
+                 + ' — os cartões acima continuam somando a lista inteira.</p>' : ''));
 }
 function relatorioHomologacao(){
   return relatorioSuspensos({
@@ -5186,7 +5283,7 @@ function relatorioSemDados(){
 function pendentesReceber(){
   return (DB.PARCELAS||[])
     .filter(p => p.STATUS !== 'Recebida' && !emExecucao(p.LANC_ID)
-              && !aguardaHomolog(p.LANC_ID) && !aguardaGuia(p.LANC_ID));
+              && !aguardaHomolog(p.LANC_ID) && !parcAguardaGuia(p));
 }
 function trechosNum(txt, min){
   const out = new Set();
@@ -5272,7 +5369,7 @@ function montarCreditoTodos(){
     const l = lancDe(p.LANC_ID);
     const sus = emExecucao(p.LANC_ID) ? 'pasta em execução'
               : aguardaHomolog(p.LANC_ID) ? 'pasta aguardando homologação'
-              : aguardaGuia(p.LANC_ID) ? 'pasta aguardando guia' : '';
+              : parcAguardaGuia(p) ? 'parcela aguardando guia' : '';
     if (!sus) return;
     extra.push({ tipo:'parcela', id:p.ID, valor:n(p.VALOR), venc:p.VENCIMENTO,
       titulo:l.CLIENTE || '—', sub:p.TIPO + (p.NUM>0?' '+p.NUM:''),
@@ -5751,7 +5848,9 @@ function loteParcela(m, p, valor){
 
   lote.push({aba:'PARCELAS', registro: Object.assign({}, p, {
     STATUS:'Recebida', DATA_CREDITO:m.DATA, VALOR_CREDITADO:valor, MOV_ID:m.ID,
-    VALOR_CLIENTE:vCli, VALOR_ESCRITORIO:vEsc, TARIFA:tarifa, CP_ID:cpId })});
+    VALOR_CLIENTE:vCli, VALOR_ESCRITORIO:vEsc, TARIFA:tarifa, CP_ID:cpId,
+    // o dinheiro entrou: esta parcela não espera mais guia nenhuma
+    GUIA:'', GUIA_DATA:'', GUIA_OBS:'' })});
 
   /* O cliente pagou: a suspensão da pasta acabou. Acordo em execução que volta
      a ser cumprido, homologação que saiu, guia que foi liberada — o crédito no
@@ -8190,8 +8289,8 @@ function telaReceber(){
             + 'onclick="marcarExecucao(\''+r.lanc+'\')">⚖</button> '
             + '<button class="btn sm sec" title="Acordo aguardando homologação — suspender esta pasta" '
             + 'onclick="marcarHomologacao(\''+r.lanc+'\')">⏳</button> '
-            + '<button class="btn sm sec" title="Aguardando liberação de guia — suspender esta pasta" '
-            + 'onclick="marcarGuia(\''+r.lanc+'\')">📄</button> '
+            + '<button class="btn sm sec" title="Aguardando liberação de guia — suspende só esta parcela" '
+            + 'onclick="marcarGuia(\''+r.id+'\')">📄</button> '
                               : '<button class="btn sm sec" onclick="formCR(\''+r.id+'\')">Editar</button> ')
       + '<button class="btn sm per" onclick="excluirReceber([\''+r.id+'\'])">Excluir</button>'
       + seloAutoria(r.reg, r.lancReg) + '</td></tr>').join('')
@@ -9669,7 +9768,7 @@ function agendadoDRE(mes, grupo){
 
   (DB.PARCELAS||[]).filter(p => noMes(p.STATUS === 'Recebida' ? p.DATA_CREDITO : p.VENCIMENTO))
     .filter(p => p.STATUS === 'Recebida'
-              || (!emExecucao(p.LANC_ID) && !aguardaHomolog(p.LANC_ID) && !aguardaGuia(p.LANC_ID)))
+              || (!emExecucao(p.LANC_ID) && !aguardaHomolog(p.LANC_ID) && !parcAguardaGuia(p)))
     .forEach(p => {
       const l = lancDe(p.LANC_ID);
       const cat = p.TIPO === 'Sucumbência' ? 'Sucumbência' : (l.SUBCLASSE || '—');
@@ -10709,20 +10808,9 @@ function exportarCSV(qual){
   let cab = [], linhas = [];
   if (qual === 'aguardando-guia'){
     cab = ['Pasta','Cliente','Processo','Praça','Aguardando desde','Dias','Parcela','Vencimento','Valor','Observações'];
-    lancsAguardandoGuia()
-      .sort((a,b) => String(a.GUIA_DATA).localeCompare(String(b.GUIA_DATA)))
-      .forEach(l => {
-        const parc = (DB.PARCELAS||[]).filter(p => p.LANC_ID === l.ID && p.STATUS !== 'Recebida')
-          .sort((a,b) => n(a.NUM) - n(b.NUM));
-        const dias = Math.round(diasEntre(l.GUIA_DATA, hoje()));
-        if (!parc.length){
-          linhas.push([l.PASTA, l.CLIENTE, l.N_PROCESSO, l.PRACA, dataBR(l.GUIA_DATA), dias, '', '', '', l.GUIA_OBS || '']);
-          return;
-        }
-        parc.forEach(p => linhas.push([l.PASTA, l.CLIENTE, l.N_PROCESSO, l.PRACA,
-          dataBR(l.GUIA_DATA), dias, p.TIPO + (n(p.NUM)>0 ? ' ' + n(p.NUM) : ''),
-          dataBR(p.VENCIMENTO), nMoeda(p.VALOR), l.GUIA_OBS || '']));
-      });
+    parcelasAguardandoGuia().forEach(x => linhas.push([x.l.PASTA, x.l.CLIENTE, x.l.N_PROCESSO, x.l.PRACA,
+      x.desde ? dataBR(x.desde) : '', x.dias, x.p.TIPO + (n(x.p.NUM) > 0 ? ' ' + n(x.p.NUM) : ''),
+      dataBR(x.p.VENCIMENTO), nMoeda(x.p.VALOR), x.obs || '']));
   } else if (qual === 'aguardando-homologacao'){
     cab = ['Pasta','Cliente','Processo','Praça','Aguardando desde','Dias','Parcela','Vencimento','Valor','Observações'];
     lancsAguardando()
@@ -11239,7 +11327,7 @@ function resumoBlocos(){
 
   const soma = (arr, campo) => rd(arr.reduce((s,x) => s + n(campo ? x[campo] : x.VALOR), 0));
   const exec = lancsEmExecucao().length, homo = lancsAguardando().length,
-        guia = lancsAguardandoGuia().length,
+        guia = parcelasAguardandoGuia().length,
         conc = (DB.EXTRATO||[]).filter(m => m.STATUS === 'Pendente').length;
 
   const blocos = [
