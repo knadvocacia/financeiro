@@ -469,7 +469,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.6';
+const VERSAO_APP = 'v18.7';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -5345,7 +5345,7 @@ function montarCredito(){
   const out = [];
   pendentesReceber().forEach(p => {
     const l = lancDe(p.LANC_ID);
-    out.push({ tipo:'parcela', id:p.ID, valor:n(p.VALOR), venc:p.VENCIMENTO,
+    out.push({ tipo:'parcela', id:p.ID, lanc:p.LANC_ID, valor:n(p.VALOR), venc:p.VENCIMENTO,
       titulo:l.CLIENTE || '—', sub:p.TIPO + (p.NUM>0?' '+p.NUM:''),
       detalhe:'Pasta ' + (l.PASTA||'—') + ' · proc. ' + (l.N_PROCESSO||'—'),
       doc:l.DOC, proc:l.N_PROCESSO, nome:l.CLIENTE, pasta:l.PASTA });
@@ -5418,11 +5418,91 @@ function montarDebitoTodos(){
       travado: lb.tipo === 'nao', semBoleto: !n(c.VALOR) };
   });
 }
+
+/* ── Quem pagou da última vez costuma pagar de novo ────────────────────────
+   No extrato, a parcela do acordo costuma vir com o CNPJ ou o nome da empresa
+   que paga — a reclamada —, e não com o nome do cliente. Como cada parcela já
+   conciliada guarda o movimento que a pagou, dá para aprender quem é o pagador
+   de cada pasta e, no mês seguinte, propor a próxima parcela daquela pasta
+   assim que o mesmo CNPJ (ou o mesmo nome) reaparecer no extrato.
+   É só sugestão: nada é conciliado sozinho. */
+const PALAVRAS_EXTRATO = new Set(['pix','ted','doc','docs','cred','credito','creditos','debito','deposito',
+  'transferencia','transf','recebido','recebida','enviado','pagamento','pgto','pag','liquidacao','cobranca',
+  'titulo','boleto','favorecido','remetente','cliente','conta','agencia','banco','bco','ref','referente',
+  'ltda','mei','epp','eireli','sociedade','advogados','escritorio','juridico','rem','des','vlr','valor',
+  'processo','acordo','parcela','honorarios','judicial','justica','trabalho','trabalhista']);
+/* CPF e CNPJ com ou sem pontuação, sem colar números vizinhos */
+const RX_DOC_EXTRATO = /\b\d{2}[.\s]?\d{3}[.\s]?\d{3}[\/\s]?\d{4}[-\s]?\d{2}\b|\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b|\b\d{11}\b|\b\d{14}\b/g;
+function marcasDoExtrato(txt){
+  const t = String(txt || '');
+  const docs = [...new Set((t.match(RX_DOC_EXTRATO) || []).map(digitos)
+    .filter(d => d.length === 11 || d.length === 14))];
+  const nomes = [...new Set(semAcento(t).toUpperCase().split(/[^A-Z0-9]+/)
+    .filter(w => w.length > 3 && !/^\d+$/.test(w) && !PALAVRAS_EXTRATO.has(w.toLowerCase())))];
+  return {docs, nomes};
+}
+/* índice: CNPJ ou palavra do extrato → pastas que já receberam por ali */
+function pagadoresConhecidos(){ return memo('pagadores', montarPagadores); }
+function montarPagadores(){
+  const movs = new Map();
+  (DB.EXTRATO||[]).forEach(m => movs.set(m.ID, m));
+  const porDoc = new Map(), porNome = new Map();
+  const poe = (mapa, chave, lanc, data) => {
+    if (!chave || !lanc) return;
+    const g = mapa.get(chave) || new Map();
+    const antes = g.get(lanc);
+    if (!antes || String(antes) < String(data||'')) g.set(lanc, data || '');
+    mapa.set(chave, g);
+  };
+  (DB.PARCELAS||[]).forEach(p => {
+    if (p.STATUS !== 'Recebida' || !p.MOV_ID || !p.LANC_ID) return;
+    const m = movs.get(p.MOV_ID);
+    if (!m) return;
+    const marcas = marcasDoExtrato(m.IDENTIFICACAO);
+    marcas.docs.forEach(d => poe(porDoc, d, p.LANC_ID, p.DATA_CREDITO || m.DATA));
+    marcas.nomes.forEach(w => poe(porNome, w, p.LANC_ID, p.DATA_CREDITO || m.DATA));
+  });
+  return {porDoc, porNome};
+}
+/* para um movimento novo: quais pastas já foram pagas por este mesmo pagador.
+   Pelo CNPJ basta um; pelo nome, duas palavras em comum, senão uma palavra
+   solta como "CONSTRUTORA" apontaria meio mundo. */
+function pastasDoPagador(mov){
+  const idx = pagadoresConhecidos();
+  const marcas = marcasDoExtrato(mov && mov.IDENTIFICACAO);
+  const porDoc = new Map(), porNome = new Map();
+  marcas.docs.forEach(d => {
+    const g = idx.porDoc.get(d);
+    if (g) g.forEach((data, lanc) => { if (!porDoc.has(lanc) || porDoc.get(lanc) < data) porDoc.set(lanc, data); });
+  });
+  const conta = new Map(), quando = new Map();
+  marcas.nomes.forEach(w => {
+    const g = idx.porNome.get(w);
+    if (!g) return;
+    g.forEach((data, lanc) => {
+      conta.set(lanc, (conta.get(lanc) || 0) + 1);
+      if (!quando.has(lanc) || quando.get(lanc) < data) quando.set(lanc, data);
+    });
+  });
+  conta.forEach((qtd, lanc) => { if (qtd >= 2 && !porDoc.has(lanc)) porNome.set(lanc, quando.get(lanc)); });
+  return {porDoc, porNome};
+}
+/* a próxima parcela em aberto de uma pasta — a que o pagador deve estar pagando */
+function proximaParcelaDa(lancId){
+  return (DB.PARCELAS||[])
+    .filter(p => p.LANC_ID === lancId && p.STATUS !== 'Recebida')
+    .sort((a,b) => String(a.VENCIMENTO||'').localeCompare(String(b.VENCIMENTO||''))
+                || (n(a.NUM) - n(b.NUM)))[0] || null;
+}
+
 const ehDebito = mov => n(mov.VALOR) < 0;
 
 function sugestoes(mov, ignorarData){
   const desc = String(mov.IDENTIFICACAO||''), descNum = digitos(desc), vm = Math.abs(n(mov.VALOR));
   const res = [];
+  /* pastas que este mesmo pagador já quitou antes — só para crédito, que é
+     onde a empresa paga a parcela do acordo */
+  const pag = ehDebito(mov) ? {porDoc:new Map(), porNome:new Map()} : pastasDoPagador(mov);
   (ehDebito(mov) ? candidatosDebito() : candidatosCredito()).forEach(c => {
     let s = 0; const por = [];
     const dif = Math.abs(c.valor - vm);
@@ -5443,6 +5523,12 @@ function sugestoes(mov, ignorarData){
     if (nomes.length && nomes.some(w => desc.toUpperCase().includes(w))){ s += 15; por.push('nome na descrição'); }
     if (c.pasta && desc.toUpperCase().includes(String(c.pasta).toUpperCase())){ s += 20; por.push('pasta na descrição'); }
 
+    if (c.lanc && pag.porDoc.has(c.lanc)){
+      s += 40; por.push('o mesmo CNPJ já pagou esta pasta antes');
+    } else if (c.lanc && pag.porNome.has(c.lanc)){
+      s += 22; por.push('a mesma empresa já pagou esta pasta antes');
+    }
+
     if (!ignorarData){
       const d = diasEntre(c.venc, mov.DATA);
       if (d <= 3){ s += 12; por.push('vencimento na mesma semana'); }
@@ -5450,6 +5536,27 @@ function sugestoes(mov, ignorarData){
     }
     if (s > 0) res.push({c, score:s, por});
   });
+  /* O pagador conhecido vale mesmo quando o valor mudou — reajuste, juros,
+     parcela quebrada. A próxima parcela em aberto daquela pasta entra como
+     sugestão, com nota mais baixa e o motivo escrito, em vez de ficar de fora
+     por causa da trava de R$ 1,00. */
+  if (!ehDebito(mov)){
+    const jaTem = new Set(res.map(x => x.c.id));
+    const extras = [];
+    const poe = (lanc, forte) => {
+      const p = proximaParcelaDa(lanc);
+      if (!p || jaTem.has(p.ID)) return;
+      const cand = candidatosCredito().find(c => c.id === p.ID);
+      if (!cand) return;                       // pasta suspensa ou já conciliada
+      jaTem.add(p.ID);
+      extras.push({c:cand, score: forte ? 38 : 20,
+        por:[(forte ? 'o mesmo CNPJ' : 'a mesma empresa') + ' já pagou esta pasta antes',
+             'valor diferente do da parcela (' + moeda(Math.abs(cand.valor - vm)) + ')']});
+    };
+    pag.porDoc.forEach((data, lanc) => poe(lanc, true));
+    pag.porNome.forEach((data, lanc) => poe(lanc, false));
+    extras.forEach(x => res.push(x));
+  }
   return res.sort((a,b) => b.score - a.score).slice(0,6);
 }
 let SUG_ABERTAS = new Set();
