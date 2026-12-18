@@ -324,6 +324,12 @@ tr.vCerto>td{background:#e6f4ea}
 tr.vErrado>td{background:#fbe6e4}
 tr.grifo.vCerto>td{background:#dff0e4}
 tr.grifo.vErrado>td{background:#f7dfdc}
+/* no histórico, a descrição é texto corrido: quebra em vez de alargar a tabela
+   e empurrar o botão de desfazer para fora da tela */
+table.densa td.texto{white-space:normal;line-height:1.35}
+/* ação já desfeita: continua à vista, mas apagada — não é erro, é passado */
+tr.desfeita>td{background:#f6f7f9;color:#8a9099}
+tr.desfeita>td b{font-weight:600}
 th.confereCel,td.confereCel{width:134px}
 select.emLinha{border:1px solid var(--line);border-radius:var(--r);padding:4px 6px;font:inherit;
   font-size:12px;background:#fff;width:100%;min-width:0}
@@ -469,7 +475,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.7';
+const VERSAO_APP = 'v18.8';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -734,6 +740,164 @@ function dataHoraBR(v){
   return m[3] + '/' + m[2] + '/' + m[1] + ' às ' + m[4] + ':' + m[5];
 }
 
+/* ══════════════════ HISTÓRICO DO SISTEMA ══════════════════
+   Toda criação, alteração e exclusão passa por meia dúzia de funções — as
+   mesmas que assinam o autor logo acima. É nelas que a ação fica registrada,
+   e não em cada um dos cem botões que gravam: um esquecido ali seria uma
+   alteração fora do histórico e ninguém daria por ela.
+
+   Cada linha guarda o bastante para voltar atrás:
+     novos    → registros que não existiam: desfazer é apagá-los
+     antes    → como o registro estava antes da edição: desfazer é regravar
+     apagados → o conteúdo inteiro do que foi excluído: desfazer é devolver
+
+   O histórico não registra a si mesmo (seria recursão sem fim) nem entra na
+   carga inicial do sistema: a tela busca as linhas quando é aberta. */
+const ABAS_SEM_LOG = {HISTORICO:1};
+/* O histórico só sobe se o Apps Script publicado já conhecer a aba HISTORICO.
+   Um servidor antigo recusaria o pacote inteiro ao ver uma aba que não existe
+   no esquema dele — e junto com a linha do histórico iriam embora o lançamento
+   e a conta que estavam no mesmo envio. Enquanto o Code.gs não for
+   republicado, o sistema trabalha igual, só não registra. */
+const VERSAO_SERVIDOR_HIST = [10, 6];
+function servidorGuardaHistorico(){
+  const m = String((DB && DB._versao) || '').match(/v(\d+)\.(\d+)/i);
+  if (!m) return false;
+  const maior = Number(m[1]), menor = Number(m[2]);
+  return maior > VERSAO_SERVIDOR_HIST[0]
+      || (maior === VERSAO_SERVIDOR_HIST[0] && menor >= VERSAO_SERVIDOR_HIST[1]);
+}
+let LOG_ATIVO = true;          // desligado enquanto um "desfazer" é aplicado
+let LOG_ULTIMO = null;         // a linha ainda aberta: {reg, t}
+const LOG_JANELA = 2500;       // gravações dentro deste tempo são a mesma ação
+const LOG_TETO_DADOS = 45000;  // limite por célula da planilha
+
+const ROTULO_ABA = {
+  LANCAMENTOS:'Acordo/lançamento', PARCELAS:'Parcela', CONTAS_PAGAR:'Conta a pagar',
+  CONTAS_RECEBER:'Conta a receber', EXTRATO:'Movimento do banco', COMISSOES:'Comissão',
+  ARQUIVADOS:'Arquivado/distrato', ANEXOS:'Anexo', SUBCLASSES:'Categoria',
+  SUBCATEGORIAS:'Subcategoria', PRACAS:'Praça', CONTAS_BANCO:'Conta bancária',
+  FAVORECIDOS:'Favorecido', COMISSIONADOS:'Comissionado', REGRAS_COMISSAO:'Regra de comissão',
+  USUARIOS:'Usuário', CONFIG:'Configuração', GYF_PROCESSOS:'Processo GYF',
+  GYF_CONTA:'Conta corrente GYF', CENTROS_CUSTO:'Centro de custo'
+};
+const rotuloAba = aba => ROTULO_ABA[aba] || String(aba||'registro');
+/* o registro em uma linha de texto, para quem lê o histórico reconhecer o que
+   mexeu sem ter de abrir nada */
+function textoReg(aba, r){
+  if (!r) return '';
+  const v = k => String(r[k] == null ? '' : r[k]).trim();
+  const vlr = v('VALOR') ? ' · ' + moeda(r.VALOR) : '';
+  if (aba === 'LANCAMENTOS')
+    return (v('PASTA') ? 'pasta ' + v('PASTA') + ' · ' : '') + (v('CLIENTE') || 'sem cliente')
+         + (v('VALOR_TOTAL') ? ' · ' + moeda(r.VALOR_TOTAL) : '');
+  if (aba === 'PARCELAS'){
+    const l = (DB.LANCAMENTOS||[]).find(x => x.ID === r.LANC_ID);
+    return (v('TIPO') || 'Parcela') + (v('NUM') ? ' ' + v('NUM') : '')
+         + (l ? ' · ' + (l.CLIENTE || l.PASTA || '') : '') + vlr;
+  }
+  if (aba === 'CONTAS_PAGAR') return (v('DESCRICAO') || v('FAVORECIDO') || 'conta') + vlr;
+  if (aba === 'CONTAS_RECEBER') return (v('DESCRICAO') || v('CLIENTE') || 'conta') + vlr;
+  if (aba === 'EXTRATO') return (v('IDENTIFICACAO') || 'movimento').slice(0,60) + vlr;
+  if (aba === 'COMISSOES') return (v('CLIENTE') || 'comissão') + vlr;
+  if (aba === 'ANEXOS') return v('NOME') || 'arquivo';
+  if (aba === 'GYF_CONTA') return (v('CLIENTE') || 'linha')
+    + (v('CREDITO') ? ' · crédito ' + moeda(r.CREDITO) : '')
+    + (v('DEBITO') ? ' · débito ' + moeda(r.DEBITO) : '');
+  if (aba === 'GYF_PROCESSOS') return (v('FICHA') ? 'ficha ' + v('FICHA') + ' · ' : '') + (v('AUTOR') || v('PROCESSO'));
+  if (aba === 'CONFIG') return v('CHAVE');
+  return v('NOME') || v('DESCRICAO') || v('CLIENTE') || v('CHAVE') || v('ID');
+}
+/* "Conta a pagar · Aluguel · R$ 3.000,00" — o registro principal da ação.
+   Quantos vieram junto é contado à parte, na própria tela. */
+function resumoAcao(itens){
+  if (!itens.length) return '';
+  const p = itens[0];
+  return rotuloAba(p.aba) + (textoReg(p.aba, p.registro) ? ' · ' + textoReg(p.aba, p.registro) : '');
+}
+/* Cópia enxuta do registro: sem os campos que o próprio sistema recalcula não
+   adianta nada, então vai inteiro — mas sem funções nem referências. */
+const copiaReg = r => { try{ return JSON.parse(JSON.stringify(r)); }catch(e){ return null; } };
+
+/* O retrato de como as coisas estavam ANTES de o lote ser aplicado. Precisa
+   rodar antes de mexer no DB: depois o "antes" já virou o "depois". */
+function fotoAntes(lote){
+  const novos = [], antes = [];
+  (lote||[]).forEach(it => {
+    if (!it || !it.aba || !it.registro || ABAS_SEM_LOG[it.aba]) return;
+    const atual = (DB[it.aba]||[]).find(x => x.ID === it.registro.ID);
+    if (atual) antes.push({aba:it.aba, registro:copiaReg(atual)});
+    else novos.push({aba:it.aba, id:it.registro.ID, registro:copiaReg(it.registro)});
+  });
+  return {novos, antes};
+}
+function fotoApagados(apagar){
+  const apagados = [];
+  (apagar||[]).forEach(a => {
+    if (!a || !a.aba || ABAS_SEM_LOG[a.aba]) return;
+    const atual = (DB[a.aba]||[]).find(x => x.ID === a.id);
+    if (atual) apagados.push({aba:a.aba, registro:copiaReg(atual)});
+  });
+  return apagados;
+}
+/* Grava a ação no histórico.
+   Gravações seguidas, dentro de poucos segundos, são a MESMA ação para quem
+   está usando o sistema: lançar um acordo cria o lançamento, doze parcelas e
+   as comissões em três chamadas diferentes. Elas se juntam numa linha só —
+   desfazer tem de devolver tudo junto, senão sobra parcela sem acordo. */
+function registrarAcao(novos, antes, apagados){
+  if (!LOG_ATIVO || !servidorGuardaHistorico()) return;
+  novos = novos || []; antes = antes || []; apagados = apagados || [];
+  if (!novos.length && !antes.length && !apagados.length) return;
+  const agora = Date.now();
+  const juntar = LOG_ULTIMO && (agora - LOG_ULTIMO.t) < LOG_JANELA ? LOG_ULTIMO.reg : null;
+  const d = juntar ? (lerDados(juntar) || {novos:[],antes:[],apagados:[]})
+                   : {novos:[], antes:[], apagados:[]};
+  /* uma linha editada duas vezes guarda o estado mais antigo: é para ele que o
+     desfazer precisa voltar */
+  const jaTem = (L, aba, id) => L.some(x => x.aba === aba && (x.id || (x.registro||{}).ID) === id);
+  novos.forEach(x => { if (!jaTem(d.novos, x.aba, x.id)) d.novos.push(x); });
+  antes.forEach(x => { const id = (x.registro||{}).ID;
+    if (!jaTem(d.antes, x.aba, id) && !jaTem(d.novos, x.aba, id)) d.antes.push(x); });
+  apagados.forEach(x => { const id = (x.registro||{}).ID;
+    // criado e apagado na mesma ação: não existia antes, não precisa voltar
+    const i = d.novos.findIndex(y => y.aba === x.aba && y.id === id);
+    if (i >= 0){ d.novos.splice(i,1); return; }
+    if (!jaTem(d.apagados, x.aba, id)) d.apagados.push(x);
+  });
+
+  const total = d.novos.length + d.antes.length + d.apagados.length;
+  const acao = d.apagados.length && !d.novos.length && !d.antes.length ? 'Excluiu'
+             : d.novos.length && !d.apagados.length && !d.antes.length ? 'Criou'
+             : d.antes.length && !d.novos.length && !d.apagados.length ? 'Alterou'
+             : 'Alterou vários';
+  const mostra = d.apagados.length ? d.apagados : (d.novos.length ? d.novos : d.antes);
+  const abas = [...new Set(d.novos.concat(d.antes, d.apagados).map(x => x.aba))].join(', ');
+  let txt = JSON.stringify(d);
+  let cortado = false;
+  if (txt.length > LOG_TETO_DADOS){
+    /* ação grande demais para caber na planilha (uma importação, por exemplo):
+       guarda só o endereço do que foi criado — dá para apagar, não para
+       devolver o conteúdo de quem foi excluído */
+    const leve = {novos: d.novos.map(x => ({aba:x.aba, id:x.id})), antes:[], apagados:[], cortado:true};
+    txt = JSON.stringify(leve); cortado = true;
+  }
+  const reg = juntar || {ID: uid('h'), QUANDO: agoraTexto() + ':' + ('0'+new Date().getSeconds()).slice(-2),
+                         QUEM: (USER && USER.NOME) || '', LOGIN: (USER && USER.LOGIN) || '',
+                         DESFEITO:'', DESFEITO_EM:'', DESFEITO_POR:''};
+  reg.ACAO = acao; reg.QTD = total; reg.ABAS = abas; reg.DADOS = txt;
+  reg.RESUMO = resumoAcao(mostra) + (cortado ? ' (ação grande: só o que foi criado pode ser desfeito)' : '');
+  LOG_ULTIMO = {reg, t: agora};
+  const L = DB.HISTORICO || (DB.HISTORICO = []);
+  const i = L.findIndex(x => x.ID === reg.ID);
+  if (i >= 0) L[i] = reg; else L.push(reg);
+  /* vai direto para a fila: passar por salvarLoteRapido chamaria o registro de
+     novo, sem fim. A fila junta as versões pela ID, então reescrever a mesma
+     linha várias vezes continua sendo uma gravação só. */
+  enfileirar([{aba:'HISTORICO', registro:reg}], []);
+}
+const lerDados = r => { try{ return JSON.parse(String((r||{}).DADOS||'') || 'null'); }catch(e){ return null; } };
+
 async function salvar(aba, reg, silencio){
   if (bloqueiaConsulta()) return null;
   // senha nova precisa ir pelo caminho antigo, para o servidor gerar o hash
@@ -741,8 +905,11 @@ async function salvar(aba, reg, silencio){
     const j = await api({action:'salvar', aba, registro:reg});
     const L = DB[aba] || (DB[aba] = []);
     const i = L.findIndex(x => x.ID === j.registro.ID);
+    const antigo = i >= 0 ? copiaReg(L[i]) : null;
     if (i >= 0) L[i] = j.registro; else L.push(j.registro);
     invalidarIdx();
+    registrarAcao(antigo ? [] : [{aba, id:j.registro.ID, registro:copiaReg(j.registro)}],
+                  antigo ? [{aba, registro:antigo}] : [], []);
     if (!silencio) toast('Salvo.','ok');
     return j.registro;
   }
@@ -754,6 +921,7 @@ async function salvar(aba, reg, silencio){
 async function salvarLote(lote){
   if (bloqueiaConsulta()) return;
   lote.forEach(it => { if (!it.registro.ID) it.registro.ID = uid(); });
+  const h = fotoAntes(lote);          // antes de o lote entrar no DB
   assinarLote(lote);
   await api({action:'gravar', lote});
   recalcularComissoesAuto(lote);
@@ -762,6 +930,7 @@ async function salvarLote(lote){
     const i = lista.findIndex(x => x.ID === it.registro.ID);
     if (i >= 0) lista[i] = it.registro; else lista.push(it.registro);
   });
+  registrarAcao(h.novos, h.antes, []);
 }
 /* ── FILA DE GRAVAÇÃO ──
    As alterações entram numa fila e sobem juntas num único pedido.
@@ -873,12 +1042,14 @@ function descarregarFila(){
 function salvarLoteRapido(lote){
   if (bloqueiaConsulta()) return Promise.resolve();
   lote.forEach(it => { if (!it.registro.ID) it.registro.ID = uid(); });
+  const h = fotoAntes(lote);          // antes de o lote entrar no DB
   assinarLote(lote);                  // antes de entrar no DB: depois já existiria
   lote.forEach(it => {
     const L = DB[it.aba] || (DB[it.aba] = []);
     const i = L.findIndex(x => x.ID === it.registro.ID);
     if (i >= 0) L[i] = it.registro; else L.push(it.registro);
   });
+  registrarAcao(h.novos, h.antes, []);
   invalidarIdx(); render();
   const r = enfileirar(lote, []);
   recalcularComissoesAuto(lote);     // a base mudou? a comissão acompanha
@@ -886,6 +1057,7 @@ function salvarLoteRapido(lote){
 }
 function excluirLoteRapido(apagar){
   if (bloqueiaExclusao()) return Promise.resolve();
+  registrarAcao([], [], fotoApagados(apagar));   // o conteúdo, antes de sumir
   apagar.forEach(a => { DB[a.aba] = (DB[a.aba]||[]).filter(x => x.ID !== a.id); });
   invalidarIdx(); render();
   return enfileirar([], apagar);
@@ -916,6 +1088,7 @@ window.addEventListener('beforeunload', e => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) descarregarFila(); });
 async function excluir(aba, id){
   if (bloqueiaExclusao()) return;
+  registrarAcao([], [], fotoApagados([{aba, id}]));
   DB[aba] = (DB[aba]||[]).filter(x => x.ID !== id);
   return enfileirar([], [{aba, id}]);
 }
@@ -1051,6 +1224,7 @@ const MODULOS = [
   {k:'corrente', t:'Conta corrente', i:'≡'},
   {k:'lancamentos', t:'Lançamentos', i:'▤'},
   {k:'arquivados', t:'Arquivados e distratos', i:'⊘'},
+  {k:'historico', t:'Histórico do sistema', i:'↺'},
   {g:'Contas'},
   {k:'receber', t:'Contas a receber', i:'↓'},
   {k:'recebidas', t:'Contas recebidas', i:'✓'},
@@ -1127,7 +1301,7 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'marcarNaoIdentificado','painelSemDados',
   'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ',
   'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF', 'excluirImportGYF', 'campoGYF', 'enviarAnexosGYF', 'soltouAnexoGYF',
-  'pegouAnexoGYF'];
+  'pegouAnexoGYF', 'desfazerHistorico', 'confirmarDesfazerHistorico'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -1198,6 +1372,11 @@ const avisoSoMaster = oque => '<p class="mini" style="margin-bottom:12px">Só o 
 const podeConferir = () => podeVer('conferencia') || podeVer('config');
 /* o usuário só enxerga as abas liberadas para ele; TODAS libera tudo */
 function podeVer(k){
+  /* O histórico não é privilégio: cada um vê ali as SUAS próprias ações, e é
+     onde se corrige o que se fez errado. Por isso não entra na lista de abas
+     liberadas uma a uma — ficaria escondido justamente de quem mais precisa
+     dele, o usuário de acesso limitado. Quem é master vê as ações de todos. */
+  if (k === 'historico') return true;
   const abas = String((USER && USER.ABAS) || 'TODAS');
   if (!abas || abas.toUpperCase() === 'TODAS') return true;
   return abas.split('|').indexOf(k) > -1;
@@ -1235,7 +1414,7 @@ function render(){
   const f = { conciliacao:telaConciliacao, corrente:telaContaCorrente, lancamentos:telaLancamentos,
               receber:telaReceber, recebidas:telaRecebidas, pagar:telaPagar, pagas:telaPagas,
               comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo, exec:telaExec,
-              arquivados:telaArquivados, gyf:telaGYF }[ABA];
+              arquivados:telaArquivados, gyf:telaGYF, historico:telaHistorico }[ABA];
   $('#tela').innerHTML = f ? f()
     : vazio('Sem abas liberadas','Peça ao administrador para liberar o acesso do seu usuário.');
   if (foco){
@@ -2677,12 +2856,15 @@ async function conferirNuvem(){
     let divergencias = 0;
     const linhas = abas.map(a => {
       const naTela = (DB[a]||[]).length, naNuvem = n(j.contagem[a]);
-      const parcial = (a === 'EXTRATO' && DB._extratoParcial);
+      /* o histórico não vem na carga do sistema: a tela dele busca as linhas
+         recentes quando é aberta, então aqui a diferença é esperada */
+      const parcial = (a === 'EXTRATO' && DB._extratoParcial) || a === 'HISTORICO';
       const bate = naTela === naNuvem || parcial;
       if (!bate) divergencias++;
       return '<tr'+(bate ? '' : ' class="grifo"')+'><td>'+esc(a)+'</td>'
         + '<td class="num">'+naTela+'</td><td class="num">'+naNuvem+'</td>'
-        + '<td>' + (parcial ? '<span class="tag t-pend">carga parcial dos últimos meses</span>'
+        + '<td>' + (a === 'HISTORICO' ? '<span class="tag t-pend">buscado só na tela do histórico</span>'
+                   : parcial ? '<span class="tag t-pend">carga parcial dos últimos meses</span>'
                    : bate ? '<span class="tag t-ok">confere</span>'
                           : '<span class="tag t-ni">diferença de '+Math.abs(naNuvem-naTela)+'</span>') + '</td></tr>';
     }).join('');
@@ -2849,7 +3031,7 @@ function telaArquivados(){
        ? '<button class="btn sm per" onclick="apagarReg(\'ARQUIVADOS\',\''+r.ID+'\',\''
          + esc((r.PASTA||'') + ' · ' + (r.CLIENTE||'')) + '\')">Excluir</button>' : '')
     + seloAutoria(r) + '</td></tr>').join('')
-    : '<tr><td colspan="6">' + vazio(
+    : '<tr><td colspan="5">' + vazio(
         d.todos ? 'Nada com estes filtros' : 'Nenhum processo arquivado ou distratado',
         d.todos ? 'Tente outra busca ou limpe os filtros.'
                 : 'Use o botão "Lançar arquivado ou distrato" para registrar o primeiro.') + '</td></tr>';
@@ -2918,6 +3100,212 @@ function exportarArquivados(){
     d.L.map(r => [dataBR(r.DATA), r.TIPO||'', r.PASTA||'', r.CLIENTE||'', r.PRACA||'',
                   r.OBS||'', r.CRIADO_POR||'', r.CRIADO_EM||'']),
     'Arquivados e distratos');
+}
+
+/* ══════════════════ TELA DO HISTÓRICO ══════════════════
+   O que cada um fez, com um botão para voltar atrás. Cada usuário vê as suas
+   ações; o master vê as de todos. As linhas são buscadas ao abrir a tela — não
+   vêm na carga do sistema, que ficaria mais pesada a cada dia de uso. */
+let HIST_BUSCANDO = false;
+async function carregarHistorico(forcar){
+  if (HIST_BUSCANDO) return;
+  if (DB._histCarregado && !forcar) return;
+  // servidor antigo não tem a aba: não adianta pedir
+  if (!servidorGuardaHistorico()){ DB._histCarregado = true; return; }
+  HIST_BUSCANDO = true;
+  try{
+    /* o que esta sessão acabou de registrar pode ainda estar na fila; some da
+       tela se o servidor responder antes de a fila subir, então é remontado */
+    const locais = (DB.HISTORICO || []).slice();
+    await descarregarFila();
+    const vindos = await carregarAba('HISTORICO');
+    const ids = new Set(vindos.map(r => r.ID));
+    DB.HISTORICO = vindos.concat(locais.filter(r => !ids.has(r.ID)));
+    DB._histCarregado = true;
+  }catch(e){
+    DB._histErro = e.message || 'não foi possível buscar o histórico';
+  }finally{ HIST_BUSCANDO = false; render(); }
+}
+function recarregarHistorico(){ DB._histErro = ''; carregarHistorico(true); }
+
+const histDoUsuario = r => {
+  if (ehMaster()) return true;
+  const meu = String((USER && USER.LOGIN) || '').trim().toLowerCase();
+  const dele = String(r.LOGIN || '').trim().toLowerCase();
+  return !!meu && (dele === meu || (!dele && String(r.QUEM||'') === ((USER && USER.NOME) || '')));
+};
+function dadosHistorico(){
+  const todas = (DB.HISTORICO || []).filter(histDoUsuario);
+  const busca = (FILTROS.busca || '').toLowerCase();
+  const L = todas.filter(r => {
+    if (FILTROS.hQuem && String(r.LOGIN||'') !== FILTROS.hQuem) return false;
+    if (FILTROS.hAcao && String(r.ACAO||'') !== FILTROS.hAcao) return false;
+    if (FILTROS.hDe && String(r.QUANDO||'').slice(0,10) < FILTROS.hDe) return false;
+    if (FILTROS.hAte && String(r.QUANDO||'').slice(0,10) > FILTROS.hAte) return false;
+    if (FILTROS.hDesfeito === 'nao' && String(r.DESFEITO||'') === 'SIM') return false;
+    if (FILTROS.hDesfeito === 'sim' && String(r.DESFEITO||'') !== 'SIM') return false;
+    if (busca && [r.RESUMO, r.QUEM, r.ABAS, r.ACAO].join(' ').toLowerCase().indexOf(busca) < 0) return false;
+    return true;
+  }).sort((a,b) => String(b.QUANDO||'').localeCompare(String(a.QUANDO||'')));
+  const hj = hoje();
+  return {L, todas: todas.length,
+          hoje: todas.filter(r => String(r.QUANDO||'').slice(0,10) === hj).length,
+          desfeitas: todas.filter(r => String(r.DESFEITO||'') === 'SIM').length};
+}
+/* O que o desfazer vai fazer, e o que ele não consegue fazer. */
+function planoDesfazer(r){
+  const d = lerDados(r);
+  if (!d) return {erro:'Esta linha não guardou o conteúdo da alteração.'};
+  const novos = (d.novos||[]).filter(x => x && x.aba && x.id);
+  const antes = (d.antes||[]).filter(x => x && x.aba && x.registro && x.registro.ID);
+  const apagados = (d.apagados||[]).filter(x => x && x.aba && x.registro && x.registro.ID);
+  if (!novos.length && !antes.length && !apagados.length)
+    return {erro:'Não há o que devolver nesta linha.'};
+  // o que foi criado e depois já saiu do sistema não precisa ser apagado de novo
+  const sumiram = novos.filter(x => !(DB[x.aba]||[]).some(y => y.ID === x.id)).length;
+  /* alguém mexeu no registro depois desta ação? apagar ou regravar aqui
+     desfaria também o trabalho do outro — a pessoa precisa saber antes */
+  const mexidos = novos.filter(x => {
+    const atual = (DB[x.aba]||[]).find(y => y.ID === x.id);
+    return atual && x.registro && JSON.stringify(atual) !== JSON.stringify(x.registro);
+  }).length;
+  return {novos, antes, apagados, sumiram, mexidos, cortado: !!d.cortado,
+          apaga: novos.length - sumiram, devolve: apagados.length, volta: antes.length};
+}
+function desfazerHistorico(id){
+  if (bloqueiaConsulta()) return;
+  const r = (DB.HISTORICO||[]).find(x => x.ID === id);
+  if (!r) return toast('Esta linha do histórico não está mais aqui.','erro');
+  if (!histDoUsuario(r)) return toast('Esta ação é de outro usuário.','erro');
+  if (String(r.DESFEITO||'') === 'SIM')
+    return toast('Esta ação já foi desfeita em ' + dataHoraBR(r.DESFEITO_EM) + '.','erro');
+  const p = planoDesfazer(r);
+  if (p.erro) return toast(p.erro,'erro');
+  if (p.apaga && bloqueiaExclusao()) return;   // desfazer uma criação é apagar
+  const itens = [];
+  if (p.apaga) itens.push('<li><b>' + p.apaga + ' registro(s)</b> que esta ação criou serão <b>apagados</b>.</li>');
+  if (p.volta) itens.push('<li><b>' + p.volta + ' registro(s)</b> voltam a ser o que eram antes da edição.</li>');
+  if (p.devolve) itens.push('<li><b>' + p.devolve + ' registro(s)</b> excluído(s) voltam para o sistema.</li>');
+  if (p.sumiram) itens.push('<li class="mini">' + p.sumiram + ' registro(s) desta ação já não existem — esses ficam como estão.</li>');
+  modal('Desfazer esta alteração',
+    '<p class="mini" style="margin-bottom:10px">' + esc(r.ACAO + ' · ' + (r.RESUMO||''))
+    + '<br>' + esc((r.QUEM||'') + ' em ' + dataHoraBR(r.QUANDO)) + '</p>'
+    + '<ul class="mini" style="margin:0 0 12px 18px;line-height:1.7">' + itens.join('') + '</ul>'
+    + (p.mexidos ? '<p class="aviso">' + p.mexidos + ' desses registros foram alterados depois desta ação. '
+        + 'Desfazer aqui desfaz também o que veio depois.</p>' : '')
+    + '<p class="mini">O desfazer fica registrado no histórico, com o seu nome.</p>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn per" onclick="confirmarDesfazerHistorico(\'' + r.ID + '\')">Desfazer</button>');
+}
+async function confirmarDesfazerHistorico(id){
+  const r = (DB.HISTORICO||[]).find(x => x.ID === id);
+  if (!r || String(r.DESFEITO||'') === 'SIM') return;
+  if (bloqueiaConsulta()) return;
+  const p = planoDesfazer(r);
+  if (p.erro) return toast(p.erro,'erro');
+  const tira = p.novos.filter(x => (DB[x.aba]||[]).some(y => y.ID === x.id))
+                      .map(x => ({aba:x.aba, id:x.id}));
+  if (tira.length && bloqueiaExclusao()) return;   // desfazer uma criação é apagar
+  fecharModal();
+  /* O desfazer não vira ação no histórico pelo caminho comum: ele grava a
+     própria linha logo abaixo, e assim não se desfaz um desfazer em cascata
+     sem fim. Tudo é aplicado aqui, sem esperar a nuvem — a fila leva. */
+  LOG_ATIVO = false; LOG_ULTIMO = null;
+  let volta = [];
+  try{
+    volta = p.apagados.concat(p.antes).map(x => ({aba:x.aba, registro:x.registro}));
+    if (volta.length) salvarLoteRapido(volta);
+    if (tira.length) excluirLoteRapido(tira);
+    r.DESFEITO = 'SIM'; r.DESFEITO_EM = agoraTexto(); r.DESFEITO_POR = (USER && USER.NOME) || '';
+    const marca = {ID: uid('h'), QUANDO: agoraTexto() + ':00', QUEM:(USER && USER.NOME)||'',
+                   LOGIN:(USER && USER.LOGIN)||'', ACAO:'Desfez',
+                   RESUMO:'Desfez: ' + (r.RESUMO||'') + ' — de ' + (r.QUEM||'') + ' em ' + dataHoraBR(r.QUANDO),
+                   ABAS:r.ABAS||'', QTD:(volta.length + tira.length), DADOS:'',
+                   DESFEITO:'', DESFEITO_EM:'', DESFEITO_POR:''};
+    (DB.HISTORICO || (DB.HISTORICO = [])).push(marca);
+    enfileirar([{aba:'HISTORICO', registro:r}, {aba:'HISTORICO', registro:marca}], []);
+    invalidarIdx();
+  }finally{ LOG_ATIVO = true; }
+  toast('Alteração desfeita: ' + (volta.length ? volta.length + ' registro(s) de volta' : '')
+    + (volta.length && tira.length ? ' e ' : '') + (tira.length ? tira.length + ' apagado(s)' : '') + '.','ok');
+  render();
+}
+function exportarHistorico(){
+  const d = dadosHistorico();
+  if (!d.L.length) return toast('Nada para exportar com estes filtros.','erro');
+  baixarExcel('historico-do-sistema',
+    ['Quando','Usuário','Ação','O que mudou','Registros','Abas','Desfeita em','Desfeita por'],
+    d.L.map(r => [dataHoraBR(r.QUANDO), r.QUEM||'', r.ACAO||'', r.RESUMO||'', n(r.QTD)||0,
+                  r.ABAS||'', r.DESFEITO_EM ? dataHoraBR(r.DESFEITO_EM) : '', r.DESFEITO_POR||'']),
+    'Histórico');
+}
+const COR_ACAO = {Criou:'t-ok', Alterou:'t-neutro', Excluiu:'t-pend', Desfez:'t-pend'};
+function telaHistorico(){
+  if (!DB._histCarregado && !DB._histErro) carregarHistorico();
+  const d = dadosHistorico();
+  const quemTem = ehMaster()
+    ? [...new Map((DB.HISTORICO||[]).filter(r => r.LOGIN).map(r => [r.LOGIN, r.QUEM || r.LOGIN])).entries()]
+    : [];
+  const linhas = d.L.length ? d.L.map(r => {
+    const desfeita = String(r.DESFEITO||'') === 'SIM';
+    const p = r.ACAO === 'Desfez' ? {erro:1} : planoDesfazer(r);
+    return '<tr' + (desfeita ? ' class="desfeita"' : '') + '>'
+      + '<td style="white-space:nowrap">'+esc(dataHoraBR(r.QUANDO))+'</td>'
+      + '<td>'+esc(r.QUEM || '—')+'</td>'
+      + '<td><span class="tag '+(COR_ACAO[r.ACAO]||'t-neutro')+'">'+esc(r.ACAO||'—')+'</span></td>'
+      + '<td class="texto">'+esc(r.RESUMO || '—')
+        + (n(r.QTD) > 1 ? ' <span class="mini">(' + n(r.QTD) + ' registros)</span>' : '') + '</td>'
+      + '<td style="text-align:right;white-space:nowrap">'
+      + (desfeita
+          ? '<span class="mini">desfeita por ' + esc(r.DESFEITO_POR||'—')
+            + (r.DESFEITO_EM ? ' em ' + esc(dataHoraBR(r.DESFEITO_EM)) : '') + '</span>'
+          : p.erro ? '<span class="mini">—</span>'
+          : (soLeitura() ? '' : '<button class="btn sm per" onclick="desfazerHistorico(\''+r.ID+'\')">Desfazer</button>'))
+      + '</td></tr>';
+  }).join('')
+    : '<tr><td colspan="6">' + (!DB._histCarregado && !DB._histErro
+        ? vazio('Buscando o histórico…','As ações ficam na planilha; num instante aparecem aqui.')
+        : DB._histErro
+        ? vazio('Não foi possível buscar o histórico', DB._histErro)
+        : vazio(d.todas ? 'Nada com estes filtros' : 'Nenhuma ação registrada ainda',
+            d.todas ? 'Tente outra busca ou limpe os filtros.'
+                    : 'A partir de agora, tudo que for criado, alterado ou excluído aparece aqui.'))
+      + '</td></tr>';
+
+  return cabec('Histórico do sistema',
+      ehMaster() ? 'Tudo que foi criado, alterado ou excluído — de todos os usuários'
+                 : 'Tudo que você criou, alterou ou excluiu no sistema',
+      '<button class="btn sec" onclick="recarregarHistorico()">Atualizar</button>'
+      + '<button class="btn sec" onclick="exportarHistorico()">Baixar planilha</button>')
+    + '<div class="kpis">'
+    + kpi('Ações', d.L.length, 'com os filtros atuais', 'd')
+    + kpi('Hoje', d.hoje, 'desde a meia-noite', 'b')
+    + kpi('Desfeitas', d.desfeitas, 'voltaram atrás', 'a')
+    + '</div>'
+    + '<div class="filtros slim">' + campoBusca('O que mudou, usuário, aba…')
+    + (ehMaster() ? sel('hQuem','Usuário', [['','Todos']].concat(quemTem.map(([l,nm]) => [l,nm])),
+        FILTROS.hQuem||'', '', 'onchange="setF(\'hQuem\',this.value)"') : '')
+    + sel('hAcao','Ação', [['','Todas'],['Criou','Criou'],['Alterou','Alterou'],
+        ['Alterou vários','Alterou vários'],['Excluiu','Excluiu'],['Desfez','Desfez']],
+        FILTROS.hAcao||'', '', 'onchange="setF(\'hAcao\',this.value)"')
+    + sel('hDesfeito','Situação', [['','Todas'],['nao','Em pé'],['sim','Desfeitas']],
+        FILTROS.hDesfeito||'', '', 'onchange="setF(\'hDesfeito\',this.value)"')
+    + inp('hDe','De', FILTROS.hDe||'', '', 'date', 'oninput="filtroData(\'hDe\',this.value)"')
+    + inp('hAte','até', FILTROS.hAte||'', '', 'date', 'oninput="filtroData(\'hAte\',this.value)"')
+    + '<div class="campo limpar"><label>&nbsp;</label>'
+      + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
+    + '</div>'
+    + '<div class="tw"><table class="densa"><thead><tr><th>Quando</th><th>Usuário</th><th>Ação</th>'
+    + '<th>O que mudou</th><th></th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+    + (servidorGuardaHistorico() ? ''
+      : '<p class="aviso">O servidor ainda é a versão ' + esc(DB._versao || '—') + ', que não tem a aba do '
+        + 'histórico. Publique a nova versão do Code.gs no Apps Script para que as ações passem a ser '
+        + 'registradas — até lá o sistema funciona normalmente, só não guarda o histórico.</p>')
+    + '<p class="mini">Desfazer devolve o registro ao que era antes daquela ação: apaga o que foi criado, '
+    + 'restaura o que foi excluído e volta atrás na edição. O desfazer também fica registrado aqui. '
+    + (podeExcluir() ? '' : 'Seu perfil não apaga registros, então ações de criação não podem ser desfeitas por você. ')
+    + 'Ações muito grandes, como a importação de um arquivo inteiro, guardam só o que foi criado — '
+    + 'para essas, use o histórico de importações da própria tela.</p>';
 }
 
 /* ══════════════════ GYF — SOCIEDADE COM O GABRIEL YARED FORTE ══════════════
