@@ -340,6 +340,15 @@ table.densa td.texto .mini{display:block}
 .chipGYF.on{border-color:var(--brand);background:var(--brand);color:#fff}
 .chipGYF.on b{color:#fff}
 .filtros .campo.curto{flex:0 1 180px}
+/* rodapé da janela de edição: quem digitou e quem mexeu depois */
+.autoriaBox{margin-top:16px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:var(--r);background:var(--surface2);font-size:12px;color:var(--ink2)}
+.autoriaTit{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--ink3);margin-bottom:5px}
+.autoriaBox b{color:var(--ink);font-weight:600}
+.autoriaBox .mini{margin-top:3px}
+ul.trilha{margin:5px 0 0;padding-left:16px;line-height:1.65}
+ul.trilha li{margin:0}
 /* ação já desfeita: continua à vista, mas apagada — não é erro, é passado */
 tr.desfeita>td{background:#f6f7f9;color:#8a9099}
 tr.desfeita>td b{font-weight:600}
@@ -488,7 +497,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v19.1';
+const VERSAO_APP = 'v19.2';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1194,11 +1203,18 @@ document.addEventListener('keydown', e => {
 });
 
 /* ── MODAL ── */
-function modal(titulo, corpo, rodape, classe){
+/* `ref` é {aba, id} do registro em edição: com ela a janela ganha, no pé, quem
+   digitou e quem alterou depois. Fica no modal e não em cada formulário para
+   que um formulário novo não nasça sem esse rodapé. */
+function modal(titulo, corpo, rodape, classe, ref){
+  AUTORIA_ABERTA = null;
+  const pe = ref && ref.aba && ref.id ? blocoAutoria(ref.aba, ref.id) : '';
   $('#mod').className = 'modal ' + (classe||'');
   $('#mod').innerHTML = '<h3>'+esc(titulo)+'<button class="x" onclick="fecharModal()" aria-label="Fechar">&times;</button></h3>'
-    + '<div class="corpo">'+corpo+'</div>' + (rodape ? '<div class="rodape">'+rodape+'</div>' : '');
+    + '<div class="corpo">'+corpo+pe+'</div>' + (rodape ? '<div class="rodape">'+rodape+'</div>' : '');
   $('#ov').classList.add('on');
+  // o histórico não vem na carga do sistema: buscar agora e preencher depois
+  if (pe && !DB._histCarregado && servidorGuardaHistorico()) carregarHistorico();
 }
 /* Quando o editor foi aberto de dentro do vínculo manual, fechá-lo devolve a
    busca em vez de deixar a tela vazia. O reencaixe é adiado um tique porque o
@@ -1219,6 +1235,7 @@ function devolverRolagem(m){
   });
 }
 function fecharModal(){
+  AUTORIA_ABERTA = null;
   $('#ov').classList.remove('on');
   if (VINC_VOLTA){ const v = VINC_VOLTA; VINC_VOLTA = null; setTimeout(() => retomarVinculo(v), 0); }
 }
@@ -1902,7 +1919,7 @@ function formFavorecido(id){
     + sel('fvCat','Categoria padrão', opcoesCategorias('D', f.CATEGORIA, '— nenhuma —'), f.CATEGORIA)
     + '<div class="campo"><label>Situação</label><select id="fvAtivo"><option value="SIM">Ativo</option><option value="NAO"'+(f.ATIVO==='NAO'?' selected':'')+'>Inativo</option></select></div></div>'
     + '<p class="mini" style="margin-top:8px">A categoria padrão é sugerida automaticamente ao escolher este favorecido numa nova conta.</p>',
-    '<button class="btn sec" onclick="abrirConfig(\'favorecidos\')">Cancelar</button><button class="btn" onclick="gravarFavorecido(\''+(id||'')+'\',\''+esc(f.NOME||'')+'\')">Salvar favorecido</button>', 'estreita');
+    '<button class="btn sec" onclick="abrirConfig(\'favorecidos\')">Cancelar</button><button class="btn" onclick="gravarFavorecido(\''+(id||'')+'\',\''+esc(f.NOME||'')+'\')">Salvar favorecido</button>', 'estreita', {aba:'FAVORECIDOS', id});
 }
 async function gravarFavorecido(id, antigo){
   const nome = tit(val('fvNome'));
@@ -2064,7 +2081,7 @@ function formSubcat(id){
       + '<option value="SIM">Ativa</option><option value="NAO"'+(s.ATIVO==='NAO'?' selected':'')+'>Inativa</option></select></div>'
     + '</div>',
     '<button class="btn sec" onclick="abrirConfig(\'subcats\')">Cancelar</button>'
-    + '<button class="btn" onclick="gravarSubcat(\''+id+'\',\''+esc(s.NOME||'')+'\')">Salvar</button>', 'estreita');
+    + '<button class="btn" onclick="gravarSubcat(\''+id+'\',\''+esc(s.NOME||'')+'\')">Salvar</button>', 'estreita', {aba:'SUBCATEGORIAS', id});
 }
 async function gravarSubcat(id, antigo){
   const nome = tit(val('scNome'));
@@ -2133,7 +2150,7 @@ function formConta(id){
     + inp('cbConta','Conta', c.CONTA)
     + '<div class="campo"><label>Situação</label><select id="cbAtivo"><option value="SIM">Ativa</option><option value="NAO"'+(c.ATIVO==='NAO'?' selected':'')+'>Inativa</option></select></div>'
     + '</div><p class="mini" style="margin-top:8px">O apelido é o que aparece na importação do extrato e no filtro da conciliação. Ex.: Itaú 1234-5.</p>',
-    '<button class="btn sec" onclick="abrirConfig(\'contas\')">Cancelar</button><button class="btn" onclick="gravarConta(\''+(id||'')+'\',\''+esc(c.NOME||'')+'\')">Salvar conta</button>', 'estreita');
+    '<button class="btn sec" onclick="abrirConfig(\'contas\')">Cancelar</button><button class="btn" onclick="gravarConta(\''+(id||'')+'\',\''+esc(c.NOME||'')+'\')">Salvar conta</button>', 'estreita', {aba:'CONTAS_BANCO', id});
 }
 async function gravarConta(id, antigo){
   const nome = tit(val('cbNome'));
@@ -2228,7 +2245,7 @@ function formUsuario(id){
       + '</div>'
     + '</div>',
     '<button class="btn sec" onclick="abrirConfig(\'usuarios\')">Cancelar</button>'
-    + '<button class="btn" onclick="gravarUsuario(\''+(id||'')+'\')">Salvar usuário</button>');
+    + '<button class="btn" onclick="gravarUsuario(\''+(id||'')+'\')">Salvar usuário</button>', '', {aba:'USUARIOS', id});
   alternarTodasAbas(todas);
 }
 function alternarTodasAbas(marcado){
@@ -2514,7 +2531,7 @@ function formSubclasse(id){
     + 'A marca acima serve para exigir desde o primeiro lançamento, antes de existir qualquer subcategoria — '
     + 'as Dra. Karla já vêm assim.</p>'
     + '<p class="mini" style="margin-top:8px">Ao renomear, os lançamentos, as contas e as regras de comissão que usam esta categoria são atualizados junto.</p>',
-    '<button class="btn sec" onclick="abrirConfig(\'subclasses\')">Cancelar</button><button class="btn" onclick="gravarSubclasse(\''+id+'\',\''+esc(s.NOME)+'\')">Salvar</button>', 'estreita');
+    '<button class="btn sec" onclick="abrirConfig(\'subclasses\')">Cancelar</button><button class="btn" onclick="gravarSubclasse(\''+id+'\',\''+esc(s.NOME)+'\')">Salvar</button>', 'estreita', {aba:'SUBCLASSES', id});
 }
 async function gravarSubclasse(id, antigo){
   const nome = tit(val('sbNome')); if (!nome) return toast('Informe o nome da categoria.','erro');
@@ -2565,7 +2582,7 @@ function formPraca(id){
   modal(id ? 'Editar praça' : 'Nova praça',
     '<div class="grade">' + inp('prNome','Nome da praça', f.NOME, 'full') + inp('prUf','UF', f.UF)
     + '<div class="campo"><label>Situação</label><select id="prAtivo"><option value="SIM">Ativa</option><option value="NAO"'+(f.ATIVO==='NAO'?' selected':'')+'>Inativa</option></select></div></div>',
-    '<button class="btn sec" onclick="abrirConfig(\'pracas\')">Cancelar</button><button class="btn" onclick="gravarPraca(\''+(id||'')+'\')">Salvar praça</button>', 'estreita');
+    '<button class="btn sec" onclick="abrirConfig(\'pracas\')">Cancelar</button><button class="btn" onclick="gravarPraca(\''+(id||'')+'\')">Salvar praça</button>', 'estreita', {aba:'PRACAS', id});
 }
 async function gravarPraca(id){
   if (!val('prNome')) return toast('Informe o nome da praça.','erro');
@@ -2596,7 +2613,7 @@ function formComissionado(id){
     + '<div class="campo"><label>Situação</label><select id="cmAtivo"><option value="SIM">Ativo</option><option value="NAO"'+(c.ATIVO==='NAO'?' selected':'')+'>Inativo</option></select></div></div>'
     + '<p class="mini" style="margin-top:10px">O % padrão é apenas a sugestão preenchida ao criar uma regra. '
     + 'Quem define a comissão é a regra por categoria.</p>',
-    '<button class="btn sec" onclick="abrirConfig(\'regras\')">Cancelar</button><button class="btn" onclick="gravarComissionado(\''+(id||'')+'\')">Salvar comissionado</button>', 'estreita');
+    '<button class="btn sec" onclick="abrirConfig(\'regras\')">Cancelar</button><button class="btn" onclick="gravarComissionado(\''+(id||'')+'\')">Salvar comissionado</button>', 'estreita', {aba:'COMISSIONADOS', id});
 }
 async function gravarComissionado(id){
   if (!val('cmNome')) return toast('Informe o nome.','erro');
@@ -2682,7 +2699,7 @@ function formRegra(id){
     + '<div class="full" id="boxPracasRegra"></div>'
     + '</div>',
     '<button class="btn sec" onclick="abrirConfig(\'regras\')">Cancelar</button>'
-    + '<button class="btn" onclick="gravarRegra(\''+(id||'')+'\')">Salvar regra</button>');
+    + '<button class="btn" onclick="gravarRegra(\''+(id||'')+'\')">Salvar regra</button>', '', {aba:'REGRAS_COMISSAO', id});
   pintarPracasRegra();
 }
 function pintarPracasRegra(){
@@ -3098,7 +3115,7 @@ function formArquivado(id){
     + '</div>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
     + '<button class="btn" onclick="gravarArquivado(\'' + (id||'') + '\')">Salvar</button>',
-    'estreita');
+    'estreita', {aba:'ARQUIVADOS', id});
 }
 async function gravarArquivado(id){
   if (bloqueiaConsulta()) return;
@@ -3483,7 +3500,7 @@ function formImovel(id){
           + 'primeiro mês; depois o sistema aprende sozinho, a cada baixa feita à mão.</p>'),
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
     + '<button class="btn" onclick="gravarImovel(\''+(id||'')+'\')">Salvar</button>',
-    'estreita');
+    'estreita', {aba:'ALUGUEIS', id});
 }
 async function gravarImovel(id){
   if (bloqueiaConsulta()) return;
@@ -3537,7 +3554,7 @@ function formAluguelParcela(id){
     + '</div>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
     + '<button class="btn" onclick="gravarAluguelParcela(\''+(id||'')+'\')">Salvar</button>',
-    'estreita');
+    'estreita', {aba:'ALUGUEL_PARCELAS', id});
 }
 /* trocar o imóvel na janela já acerta o valor e o vencimento sugeridos */
 function mudouImovelAluguel(){
@@ -3692,6 +3709,70 @@ function exportarAlugueis(){
     'Aluguéis');
 }
 
+/* ── A trilha de um registro, para o pé da janela de edição ──
+   Quem digitou e quem mexeu depois. A assinatura do registro responde a
+   primeira pergunta; o histórico responde a segunda. Vale a mesma regra da
+   tela do histórico: cada um enxerga as próprias ações, o master enxerga as
+   de todos — uma janela de edição não é a porta dos fundos daquela regra. */
+function trilhaDoRegistro(aba, id){
+  if (!aba || !id) return [];
+  const out = [];
+  (DB.HISTORICO||[]).forEach(r => {
+    if (!histDoUsuario(r)) return;
+    const d = lerDados(r);
+    if (!d) return;
+    const achou = L => (L||[]).some(x => x && x.aba === aba
+      && ((x.id || (x.registro||{}).ID) === id));
+    const acao = achou(d.novos) ? 'Lançou' : achou(d.antes) ? 'Alterou' : achou(d.apagados) ? 'Excluiu' : '';
+    if (!acao) return;
+    out.push({quem:r.QUEM || '—', quando:r.QUANDO || '', acao,
+              desfeito: String(r.DESFEITO||'') === 'SIM'});
+  });
+  return out.sort((a,b) => String(b.quando).localeCompare(String(a.quando)));
+}
+/* o bloco é montado em duas vezes: a assinatura sai na hora, a trilha espera o
+   histórico chegar do servidor — ele não vem na carga do sistema */
+let AUTORIA_ABERTA = null;
+function blocoAutoria(aba, id){
+  AUTORIA_ABERTA = {aba, id};
+  return '<div class="autoriaBox" id="autoriaBox">' + corpoAutoria(aba, id) + '</div>';
+}
+function corpoAutoria(aba, id){
+  const reg = (DB[aba]||[]).find(x => x.ID === id);
+  const pai = reg && reg.LANC_ID ? (DB.LANCAMENTOS||[]).find(l => l.ID === reg.LANC_ID) : null;
+  const a = reg ? autoriaDe(reg, pai) : null;
+  const criou = !a
+    ? '<b>Autoria não registrada</b> — lançamento anterior a este controle'
+    : '<b>Lançado por ' + esc(a.quem || 'usuário não identificado') + '</b>'
+      + (a.quando ? ' em ' + esc(dataHoraBR(a.quando)) : '')
+      + (a.herdada ? ' <span class="mini">(assinatura do lançamento de origem)</span>' : '');
+
+  let trilha;
+  if (!servidorGuardaHistorico())
+    trilha = '<div class="mini">O histórico de alterações começa depois de publicar a versão nova do Code.gs.</div>';
+  else if (!DB._histCarregado)
+    trilha = '<div class="mini">Buscando as alterações…</div>';
+  else {
+    const L = trilhaDoRegistro(aba, id).filter(x => x.acao !== 'Lançou' || !a);
+    trilha = L.length
+      ? '<ul class="trilha">' + L.slice(0, 8).map(x =>
+          '<li><b>' + esc(x.quem) + '</b> ' + (x.acao === 'Lançou' ? 'lançou' : 'alterou')
+          + (x.quando ? ' em ' + esc(dataHoraBR(x.quando)) : '')
+          + (x.desfeito ? ' <span class="mini">(desfeita)</span>' : '') + '</li>').join('')
+        + '</ul>'
+        + (L.length > 8 ? '<div class="mini">e mais ' + (L.length - 8) + ' alteração(ões).</div>' : '')
+      : '<div class="mini">Nenhuma alteração depois do lançamento'
+        + (ehMaster() ? '' : ' feita por você') + '.</div>';
+  }
+  return '<div class="autoriaTit">Quem mexeu neste registro</div>'
+    + '<div>' + criou + '</div>' + trilha;
+}
+/* chamado quando o histórico termina de chegar, com a janela já aberta */
+function atualizarAutoria(){
+  const cx = document.getElementById('autoriaBox');
+  if (cx && AUTORIA_ABERTA) cx.innerHTML = corpoAutoria(AUTORIA_ABERTA.aba, AUTORIA_ABERTA.id);
+}
+
 /* ══════════════════ TELA DO HISTÓRICO ══════════════════
    O que cada um fez, com um botão para voltar atrás. Cada usuário vê as suas
    ações; o master vê as de todos. As linhas são buscadas ao abrir a tela — não
@@ -3714,7 +3795,7 @@ async function carregarHistorico(forcar){
     DB._histCarregado = true;
   }catch(e){
     DB._histErro = e.message || 'não foi possível buscar o histórico';
-  }finally{ HIST_BUSCANDO = false; render(); }
+  }finally{ HIST_BUSCANDO = false; render(); atualizarAutoria(); }
 }
 function recarregarHistorico(){ DB._histErro = ''; carregarHistorico(true); }
 
@@ -4396,7 +4477,7 @@ function formGYFProcesso(id){
       + '<textarea id="gpObs" rows="2">' + esc(p.OBS||'') + '</textarea></div>'
     + '</div>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
-    + '<button class="btn" onclick="gravarGYFProcesso(\'' + (id||'') + '\')">Salvar</button>', 'estreita');
+    + '<button class="btn" onclick="gravarGYFProcesso(\'' + (id||'') + '\')">Salvar</button>', 'estreita', {aba:'GYF_PROCESSOS', id});
 }
 async function gravarGYFProcesso(id){
   if (bloqueiaConsulta()) return;
@@ -4425,7 +4506,7 @@ function formGYFConta(id){
       + '<textarea id="gcObs" rows="2">' + esc(c.OBS||'') + '</textarea></div>'
     + '</div>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
-    + '<button class="btn" onclick="gravarGYFConta(\'' + (id||'') + '\')">Salvar</button>', 'estreita');
+    + '<button class="btn" onclick="gravarGYFConta(\'' + (id||'') + '\')">Salvar</button>', 'estreita', {aba:'GYF_CONTA', id});
 }
 async function gravarGYFConta(id){
   if (bloqueiaConsulta()) return;
@@ -5237,7 +5318,7 @@ function formLanc(id){
         'Anexos — acordo, ata, sentença, comprovantes (PDF ou imagem)')
     + '</div>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button><button class="btn" onclick="gravarLanc(\''+(id||'')+'\')">Salvar lançamento</button>',
-    'larga');
+    'larga', {aba:'LANCAMENTOS', id});
   // sucumbência já gravada parcela a parcela continua como está
   if (PARC_TMP.some(p => n(p.SUC))) PARC_TMP.forEach(p => { p.SUC_MAN = true; p.SUC = n(p.SUC); });
   montaSubcat('lcSub', 'boxSubcatLC', 'lcSubcat', l.SUBCATEGORIA);
@@ -9511,7 +9592,7 @@ function formCR(id){
     + '<p class="mini" style="margin-top:8px">Havendo valor para o cliente, o repasse já entra em contas a pagar, '
     + 'travado até o crédito ser conciliado no extrato. O recebimento é dado como baixado apenas na conciliação.</p>',
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
-    + '<button class="btn" onclick="gravarCR(\''+(id||'')+'\')">Salvar</button>');
+    + '<button class="btn" onclick="gravarCR(\''+(id||'')+'\')">Salvar</button>', '', {aba:'CONTAS_RECEBER', id});
   montaSubcat('crCat', 'boxSubcatCR', 'crSubcat', c.SUBCATEGORIA);
   avisoParceladaCR();
   sincronizaCR();
@@ -10437,7 +10518,7 @@ function formCP(id){
     + '</div>'
     + (paga ? '' : '<p class="mini" style="margin-top:8px">A conta é dada como paga apenas quando o débito correspondente for conciliado no extrato.</p>'),
     '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
-    + '<button class="btn" onclick="gravarCP(\''+(id||'')+'\')">Salvar conta</button>');
+    + '<button class="btn" onclick="gravarCP(\''+(id||'')+'\')">Salvar conta</button>', '', {aba:'CONTAS_PAGAR', id});
   REC_EDIT = (id && repassavel) ? id : '';
   montaSubcat('cpCat', 'boxSubcatCP', 'cpSubcat', c.SUBCATEGORIA);
   montaPastaCP(c.PASTA);
