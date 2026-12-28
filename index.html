@@ -327,6 +327,7 @@ tr.grifo.vErrado>td{background:#f7dfdc}
 /* no histórico, a descrição é texto corrido: quebra em vez de alargar a tabela
    e empurrar o botão de desfazer para fora da tela */
 table.densa td.texto{white-space:normal;line-height:1.35}
+table.densa td.texto .mini{display:block}
 /* ação já desfeita: continua à vista, mas apagada — não é erro, é passado */
 tr.desfeita>td{background:#f6f7f9;color:#8a9099}
 tr.desfeita>td b{font-weight:600}
@@ -475,7 +476,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v18.8';
+const VERSAO_APP = 'v18.9';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -759,14 +760,15 @@ const ABAS_SEM_LOG = {HISTORICO:1};
    no esquema dele — e junto com a linha do histórico iriam embora o lançamento
    e a conta que estavam no mesmo envio. Enquanto o Code.gs não for
    republicado, o sistema trabalha igual, só não registra. */
-const VERSAO_SERVIDOR_HIST = [10, 6];
-function servidorGuardaHistorico(){
+function servidorDesde(maiorAlvo, menorAlvo){
   const m = String((DB && DB._versao) || '').match(/v(\d+)\.(\d+)/i);
   if (!m) return false;
   const maior = Number(m[1]), menor = Number(m[2]);
-  return maior > VERSAO_SERVIDOR_HIST[0]
-      || (maior === VERSAO_SERVIDOR_HIST[0] && menor >= VERSAO_SERVIDOR_HIST[1]);
+  return maior > maiorAlvo || (maior === maiorAlvo && menor >= menorAlvo);
 }
+const servidorGuardaHistorico = () => servidorDesde(10, 6);
+/* as abas dos aluguéis nasceram no Code.gs v10.7 */
+const servidorGuardaAlugueis = () => servidorDesde(10, 7);
 let LOG_ATIVO = true;          // desligado enquanto um "desfazer" é aplicado
 let LOG_ULTIMO = null;         // a linha ainda aberta: {reg, t}
 const LOG_JANELA = 2500;       // gravações dentro deste tempo são a mesma ação
@@ -779,7 +781,8 @@ const ROTULO_ABA = {
   SUBCATEGORIAS:'Subcategoria', PRACAS:'Praça', CONTAS_BANCO:'Conta bancária',
   FAVORECIDOS:'Favorecido', COMISSIONADOS:'Comissionado', REGRAS_COMISSAO:'Regra de comissão',
   USUARIOS:'Usuário', CONFIG:'Configuração', GYF_PROCESSOS:'Processo GYF',
-  GYF_CONTA:'Conta corrente GYF', CENTROS_CUSTO:'Centro de custo'
+  GYF_CONTA:'Conta corrente GYF', CENTROS_CUSTO:'Centro de custo',
+  ALUGUEIS:'Imóvel de aluguel', ALUGUEL_PARCELAS:'Aluguel'
 };
 const rotuloAba = aba => ROTULO_ABA[aba] || String(aba||'registro');
 /* o registro em uma linha de texto, para quem lê o histórico reconhecer o que
@@ -1108,7 +1111,7 @@ async function cargaPorAba(){
   const abas = ['CONFIG','USUARIOS','PRACAS','CONTAS_BANCO','FAVORECIDOS','SUBCLASSES',
                 'SUBCATEGORIAS','COMISSIONADOS','REGRAS_COMISSAO','LANCAMENTOS','PARCELAS',
                 'CONTAS_PAGAR','CONTAS_RECEBER','COMISSOES','ANEXOS','EXTRATO','ARQUIVADOS',
-                'GYF_PROCESSOS','GYF_CONTA'];
+                'GYF_PROCESSOS','GYF_CONTA','ALUGUEIS','ALUGUEL_PARCELAS'];
   const out = {};
   let vieram = 0;
   for (let i = 0; i < abas.length; i++){
@@ -1235,7 +1238,8 @@ const MODULOS = [
   {k:'painel', t:'DRE', i:'◧'},
   {k:'resumo', t:'Resumo', i:'∑'},
   {k:'exec', t:'EXEC', i:'▦'},
-  {k:'gyf', t:'GYF', i:'⇄'}
+  {k:'gyf', t:'GYF', i:'⇄'},
+  {k:'alugueis', t:'Aluguéis Particulares', i:'⌂'}
 ];
 /* ══════════════════ PERFIL DE CONSULTA: SÓ LEITURA ══════════════════
    O perfil CONSULTA não altera nada: não lança, não edita, não exclui, não
@@ -1301,7 +1305,10 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'marcarNaoIdentificado','painelSemDados',
   'criarRepassesFaltando', 'aplicarMassaDetalhe', 'apagarCategoria', 'gravarArquivado', 'marcarCPJ',
   'gravarGYFProcesso', 'gravarGYFConta', 'confirmarImportGYF', 'excluirImportGYF', 'campoGYF', 'enviarAnexosGYF', 'soltouAnexoGYF',
-  'pegouAnexoGYF', 'desfazerHistorico', 'confirmarDesfazerHistorico'];
+  'pegouAnexoGYF', 'desfazerHistorico', 'confirmarDesfazerHistorico',
+  'gravarImovel', 'apagarImovel', 'gravarAluguelParcela', 'confirmarGerarMensalidades',
+  'confirmarBaixaAluguel', 'desfazerBaixaAluguel', 'formImovel', 'formAluguelParcela',
+  'formGerarMensalidades', 'formBaixaAluguel'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -1414,7 +1421,7 @@ function render(){
   const f = { conciliacao:telaConciliacao, corrente:telaContaCorrente, lancamentos:telaLancamentos,
               receber:telaReceber, recebidas:telaRecebidas, pagar:telaPagar, pagas:telaPagas,
               comissoes:telaComissoes, painel:telaPainel, resumo:telaResumo, exec:telaExec,
-              arquivados:telaArquivados, gyf:telaGYF, historico:telaHistorico }[ABA];
+              arquivados:telaArquivados, gyf:telaGYF, historico:telaHistorico, alugueis:telaAlugueis }[ABA];
   $('#tela').innerHTML = f ? f()
     : vazio('Sem abas liberadas','Peça ao administrador para liberar o acesso do seu usuário.');
   if (foco){
@@ -2151,7 +2158,7 @@ const ABAS_SISTEMA = [
   ['receber','Contas a receber'], ['recebidas','Contas recebidas'], ['pagar','Contas a pagar'],
   ['pagas','Contas pagas'], ['comissoes','Comissões'], ['painel','DRE'], ['resumo','Resumo'],
   ['config','Configurações'], ['conferencia','Conferência com a nuvem'], ['exec','EXEC'],
-  ['arquivados','Arquivados e distratos'], ['gyf','GYF']
+  ['arquivados','Arquivados e distratos'], ['gyf','GYF'], ['alugueis','Aluguéis Particulares']
 ];
 const abasDoUsuario = u => String((u && u.ABAS) || '').toUpperCase() === 'TODAS' ? ABAS_SISTEMA.map(a => a[0])
   : String((u && u.ABAS) || '').split('|').filter(Boolean);
@@ -3100,6 +3107,577 @@ function exportarArquivados(){
     d.L.map(r => [dataBR(r.DATA), r.TIPO||'', r.PASTA||'', r.CLIENTE||'', r.PRACA||'',
                   r.OBS||'', r.CRIADO_POR||'', r.CRIADO_EM||'']),
     'Arquivados e distratos');
+}
+
+/* ══════════════════ ALUGUÉIS PARTICULARES ══════════════════
+   Os imóveis de um lado; do outro, um recebível por mês de cada imóvel. A
+   baixa vem da conciliação bancária — o aluguel entra na mesma lista de
+   candidatos das parcelas e das contas a receber, então o caminho é o de
+   sempre. Quando o sistema não reconhece o crédito, a baixa é feita à mão,
+   escolhendo o movimento na lista; é aí que ele aprende quem paga aquele
+   imóvel, para o mês seguinte já sugerir sozinho.
+
+   O valor pago quase nunca é o lançado — reajuste, multa, pagamento parcial.
+   Por isso o recebível guarda os dois: o previsto e o que de fato caiu. */
+const ABAS_ALUGUEL = [['recebiveis','Recebíveis'],['imoveis','Imóveis'],['resumoAlu','Resumo']];
+const STATUS_ALUGUEL = {ABERTO:'A receber', PAGO:'Pago'};
+
+const imoveis = () => (DB.ALUGUEIS||[]);
+const imoveisAtivos = () => imoveis().filter(i => String(i.ATIVO||'SIM').toUpperCase() !== 'NAO');
+const imovelDe = id => imoveis().find(i => i.ID === id) || null;
+const aluguelDe = id => (DB.ALUGUEL_PARCELAS||[]).find(a => a.ID === id) || null;
+const aluguelPago = a => !!a && String(a.STATUS||'') === STATUS_ALUGUEL.PAGO;
+const nomeImovel = im => (im && (im.NOME || im.ENDERECO)) || '—';
+/* "2027-03" → "MAR/2027" */
+const MESES_CURTO = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'];
+function competenciaBR(c){
+  const m = String(c||'').match(/^(\d{4})-(\d{2})$/);
+  return m ? MESES_CURTO[Number(m[2]) - 1] + '/' + m[1] : String(c||'—');
+}
+const competenciaDe = data => String(data||'').slice(0,7);
+/* o vencimento do mês, respeitando o fim de mês: dia 31 em fevereiro vira 28 */
+function vencimentoAluguel(competencia, dia){
+  const m = String(competencia||'').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return '';
+  const ano = Number(m[1]), mes = Number(m[2]);
+  const ultimo = new Date(ano, mes, 0).getDate();
+  const d = Math.min(Math.max(1, n(dia) || 1), ultimo);
+  return m[1] + '-' + m[2] + '-' + ('0' + d).slice(-2);
+}
+/* soma meses a uma competência: ('2026-11', 2) → '2027-01' */
+function somaCompetencia(competencia, meses){
+  const m = String(competencia||'').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1 + n(meses), 1);
+  return d.getFullYear() + '-' + ('0' + (d.getMonth()+1)).slice(-2);
+}
+const competenciaHoje = () => competenciaDe(hoje());
+
+/* Em atraso é derivado, não guardado: um recebível que vira a data muda de
+   situação sozinho, sem ninguém precisar rodar nada. */
+function situacaoAluguel(a){
+  if (aluguelPago(a)) return 'Pago';
+  return String(a.VENCIMENTO||'') < hoje() ? 'Atrasado' : 'A receber';
+}
+const difAluguel = a => aluguelPago(a) ? rd(n(a.VALOR_PAGO) - n(a.VALOR)) : 0;
+
+/* ── Gerar as mensalidades ──
+   Idempotente: rodar duas vezes não duplica nada, porque a chave é o par
+   imóvel + competência. Só gera dentro da vigência do contrato. */
+function competenciasFaltando(im, ateCompetencia){
+  const jaTem = new Set((DB.ALUGUEL_PARCELAS||[])
+    .filter(a => a.IMOVEL_ID === im.ID).map(a => a.COMPETENCIA));
+  const ini = competenciaDe(im.INICIO) || competenciaHoje();
+  const fim = im.FIM ? competenciaDe(im.FIM) : '';
+  const alvo = fim && fim < ateCompetencia ? fim : ateCompetencia;
+  /* Começa no mês de hoje, nunca antes: gerar o contrato desde o início
+     encheria a tela de meses que já foram pagos fora do sistema. Mês passado
+     que falte se lança à mão, em "Novo recebível". */
+  const out = [];
+  let c = ini > competenciaHoje() ? ini : competenciaHoje();
+  for (let i = 0; i < 120 && c && c <= alvo; i++){
+    if (!jaTem.has(c)) out.push(c);
+    c = somaCompetencia(c, 1);
+  }
+  return out;
+}
+function mensalidadesDe(im, ateCompetencia){
+  return competenciasFaltando(im, ateCompetencia).map(c => ({
+    ID: uid('al'), IMOVEL_ID: im.ID, COMPETENCIA: c,
+    VENCIMENTO: vencimentoAluguel(c, im.DIA_VENC), VALOR: rd(n(im.VALOR)),
+    STATUS: STATUS_ALUGUEL.ABERTO, DATA_PGTO:'', VALOR_PAGO:'', MOV_ID:'', OBS:''
+  }));
+}
+function gerarMensalidades(meses){
+  if (bloqueiaConsulta()) return;
+  const ate = somaCompetencia(competenciaHoje(), Math.max(1, n(meses) || 12) - 1);
+  let lote = [];
+  imoveisAtivos().forEach(im => {
+    mensalidadesDe(im, ate).forEach(r => lote.push({aba:'ALUGUEL_PARCELAS', registro:r}));
+  });
+  if (!lote.length) return toast('As mensalidades até ' + competenciaBR(ate) + ' já estão lançadas.','ok');
+  salvarLoteRapido(lote);
+  toast(lote.length + ' mensalidade(s) lançada(s) até ' + competenciaBR(ate) + '.','ok');
+}
+
+/* ── O que o sistema sabe sobre quem paga cada imóvel ──
+   Duas fontes: o que foi aprendido das baixas anteriores (campo PAGADORES) e
+   o que está no próprio cadastro — nome do imóvel, inquilino, observações.
+   Assim o primeiro mês já tem chance de ser reconhecido, antes de existir
+   qualquer histórico. */
+function marcasDoImovel(im){
+  if (!im) return {docs:[], nomes:[]};
+  const guardadas = String(im.PAGADORES||'').split('|').map(x => x.trim()).filter(Boolean);
+  const docs = new Set(), nomes = new Set();
+  guardadas.forEach(x => { if (/^\d{11}$|^\d{14}$/.test(x)) docs.add(x); else nomes.add(x.toUpperCase()); });
+  const doCadastro = marcasDoExtrato([im.NOME, im.INQUILINO, im.ENDERECO, im.OBS].filter(Boolean).join(' '));
+  doCadastro.docs.forEach(d => docs.add(d));
+  doCadastro.nomes.forEach(w => nomes.add(w));
+  return {docs:[...docs], nomes:[...nomes]};
+}
+/* quanto este movimento combina com este imóvel: 'doc' é certeza, 'nome' é
+   indício (duas palavras, senão "SALA" casaria com meio cadastro) */
+function casaImovel(im, mov){
+  const marcas = marcasDoExtrato(mov && mov.IDENTIFICACAO);
+  const dele = marcasDoImovel(im);
+  if (marcas.docs.some(d => dele.docs.indexOf(d) > -1)) return 'doc';
+  const comuns = marcas.nomes.filter(w => dele.nomes.indexOf(w) > -1);
+  return comuns.length >= 2 ? 'nome' : '';
+}
+/* Aprende com a baixa: guarda no imóvel o CNPJ/CPF e as palavras do nome que
+   vieram no extrato. É isto que faz o mês seguinte ser reconhecido sozinho. */
+const TETO_PAGADORES = 24;
+function comPagadorAprendido(im, mov){
+  const marcas = marcasDoExtrato(mov && mov.IDENTIFICACAO);
+  const antes = String(im.PAGADORES||'').split('|').map(x => x.trim()).filter(Boolean);
+  const vistos = new Set(antes.map(x => x.toUpperCase()));
+  const novas = [];
+  marcas.docs.forEach(d => { if (!vistos.has(d)){ vistos.add(d); novas.push(d); } });
+  /* do nome, só as palavras que não são de banco — marcasDoExtrato já tirou —
+     e no máximo quatro por baixa, para o campo não virar um texto inteiro */
+  marcas.nomes.slice(0,4).forEach(w => { if (!vistos.has(w)){ vistos.add(w); novas.push(w); } });
+  if (!novas.length) return null;
+  const lista = antes.concat(novas).slice(-TETO_PAGADORES);
+  return Object.assign({}, im, {PAGADORES: lista.join('|')});
+}
+
+/* ── A baixa, pelo caminho da conciliação ── */
+function loteAluguel(m, a, valor){
+  const im = imovelDe(a.IMOVEL_ID);
+  if (aluguelPago(a)) return {erro:'Este aluguel já está baixado.'};
+  const lote = [{aba:'ALUGUEL_PARCELAS', registro: Object.assign({}, a, {
+    STATUS: STATUS_ALUGUEL.PAGO, DATA_PGTO: m.DATA, VALOR_PAGO: rd(valor), MOV_ID: m.ID})}];
+  if (im){
+    const aprendido = comPagadorAprendido(im, m);
+    if (aprendido) lote.push({aba:'ALUGUEIS', registro: aprendido});
+  }
+  const dif = rd(n(valor) - n(a.VALOR));
+  return {lote, resumo:'aluguel de ' + nomeImovel(im) + ' · ' + competenciaBR(a.COMPETENCIA)
+    + (Math.abs(dif) > 0.01 ? ' (lançado ' + moeda(a.VALOR) + ', pago ' + moeda(valor) + ')' : '')};
+}
+function reverterAluguel(a){
+  return {lote:[{aba:'ALUGUEL_PARCELAS', registro: Object.assign({}, a, {
+    STATUS: STATUS_ALUGUEL.ABERTO, DATA_PGTO:'', VALOR_PAGO:'', MOV_ID:''})}], apagar:[]};
+}
+
+/* ── A tela ── */
+function cabecAluguel(acoes){
+  return '<div class="titulo compacto"><div class="ladoTitulo">'
+    + '<h2 title="Controle dos aluguéis particulares">Aluguéis</h2>'
+    + subtabs(ABAS_ALUGUEL) + '</div>'
+    + '<div class="acoes">' + (acoes || '') + '</div></div>'
+    + (soLeitura() ? '<div class="avisoConsulta">Perfil de <b>consulta</b>: você vê tudo e pode exportar '
+        + 'e imprimir, mas não alterar lançamentos, vincular, conciliar ou excluir.</div>' : '');
+}
+function telaAlugueis(){
+  /* Sem o Code.gs novo, as duas abas não existem na planilha e o Google
+     recusaria o pacote inteiro — levando junto o que mais estivesse no mesmo
+     envio. Melhor dizer isso do que deixar cadastrar no vazio. */
+  if (!servidorGuardaAlugueis())
+    return cabecAluguel('')
+      + '<p class="aviso">O servidor ainda é a versão ' + esc((DB && DB._versao) || '—') + ', que não tem '
+      + 'as abas dos aluguéis. Publique a nova versão do <b>Code.gs</b> no Apps Script (Implantar → '
+      + 'Gerenciar implantações → Nova versão) e recarregue esta página. O resto do sistema funciona '
+      + 'normalmente enquanto isso.</p>';
+  const sub = SUB || 'recebiveis';
+  if (sub === 'imoveis') return aluguelImoveis();
+  if (sub === 'resumoAlu') return cabecAluguel('') + aluguelResumo();
+  return aluguelRecebiveis();
+}
+/* os meses que existem na lista, para o filtro */
+function competenciasAluguel(){
+  return [...new Set((DB.ALUGUEL_PARCELAS||[]).map(a => a.COMPETENCIA).filter(Boolean))].sort().reverse();
+}
+function dadosAlugueis(){
+  const busca = (FILTROS.busca||'').toLowerCase();
+  const L = (DB.ALUGUEL_PARCELAS||[]).filter(a => {
+    const im = imovelDe(a.IMOVEL_ID);
+    if (FILTROS.aluImovel && a.IMOVEL_ID !== FILTROS.aluImovel) return false;
+    if (FILTROS.aluComp && a.COMPETENCIA !== FILTROS.aluComp) return false;
+    if (FILTROS.aluSit && situacaoAluguel(a) !== FILTROS.aluSit) return false;
+    if (busca && [nomeImovel(im), im && im.INQUILINO, im && im.ENDERECO, a.OBS, competenciaBR(a.COMPETENCIA)]
+        .join(' ').toLowerCase().indexOf(busca) < 0) return false;
+    return true;
+  }).sort((a,b) => String(a.VENCIMENTO).localeCompare(String(b.VENCIMENTO))
+                || nomeImovel(imovelDe(a.IMOVEL_ID)).localeCompare(nomeImovel(imovelDe(b.IMOVEL_ID))));
+  const aberto = L.filter(a => !aluguelPago(a));
+  return {L, todos:(DB.ALUGUEL_PARCELAS||[]).length,
+    aReceber: rd(aberto.reduce((s,a) => s + n(a.VALOR), 0)),
+    atrasados: aberto.filter(a => situacaoAluguel(a) === 'Atrasado'),
+    recebido: rd(L.filter(aluguelPago).reduce((s,a) => s + n(a.VALOR_PAGO), 0)),
+    diferenca: rd(L.filter(aluguelPago).reduce((s,a) => s + difAluguel(a), 0))};
+}
+const TAG_SIT_ALUGUEL = {'Pago':'t-ok', 'Atrasado':'t-pend', 'A receber':'t-neutro'};
+function aluguelRecebiveis(){
+  const d = dadosAlugueis();
+  const comps = competenciasAluguel();
+  const linhas = d.L.length ? d.L.map(a => {
+    const im = imovelDe(a.IMOVEL_ID);
+    const sit = situacaoAluguel(a);
+    const dif = difAluguel(a);
+    const pago = aluguelPago(a);
+    return '<tr>'
+      + '<td class="texto"><b>'+esc(nomeImovel(im))+'</b>'
+        + (im && im.INQUILINO ? '<div class="mini">'+esc(im.INQUILINO)+'</div>' : '')+'</td>'
+      + '<td>'+esc(competenciaBR(a.COMPETENCIA))+'</td>'
+      + '<td>'+(a.VENCIMENTO ? dataBR(a.VENCIMENTO) : '—')+'</td>'
+      + '<td class="num">'+moeda(a.VALOR)+'</td>'
+      + '<td>'+(pago ? dataBR(a.DATA_PGTO) : '<span class="mini">—</span>')+'</td>'
+      + '<td class="num">'+(pago ? moeda(a.VALOR_PAGO) : '<span class="mini">—</span>')+'</td>'
+      + '<td class="num">'+(pago && Math.abs(dif) > 0.01
+          ? '<span class="'+(dif > 0 ? 'nomeOk' : 'neg')+'">'+(dif > 0 ? '+' : '')+moeda(dif)+'</span>'
+          : '<span class="mini">—</span>')+'</td>'
+      + '<td class="texto"><span class="tag '+(TAG_SIT_ALUGUEL[sit]||'t-neutro')+'">'+esc(sit)+'</span>'
+        + (a.OBS ? '<div class="mini">'+esc(a.OBS)+'</div>' : '')+'</td>'
+      + '<td style="text-align:right;white-space:nowrap">'
+      + (soLeitura() ? ''
+         : pago
+           ? '<button class="btn sm sec" onclick="desfazerBaixaAluguel(\''+a.ID+'\')">Desfazer</button> '
+           : '<button class="btn sm ok" onclick="formBaixaAluguel(\''+a.ID+'\')">Baixar</button> ')
+      + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formAluguelParcela(\''+a.ID+'\')">Editar</button> ')
+      + (podeExcluir() ? '<button class="btn sm per" onclick="apagarReg(\'ALUGUEL_PARCELAS\',\''+a.ID+'\',\''
+          + jsArg(nomeImovel(im) + ' · ' + competenciaBR(a.COMPETENCIA)) + '\')">Excluir</button>' : '')
+      + seloAutoria(a) + '</td></tr>';
+  }).join('')
+    : '<tr><td colspan="9">' + vazio(
+        d.todos ? 'Nada com estes filtros' : 'Nenhum aluguel lançado',
+        d.todos ? 'Tente outra busca ou limpe os filtros.'
+                : (imoveis().length ? 'Use "Gerar mensalidades" para lançar os próximos meses.'
+                                    : 'Cadastre os imóveis na aba ao lado e depois gere as mensalidades.'))
+      + '</td></tr>';
+
+  return cabecAluguel(
+      (soLeitura() ? '' : '<button class="btn" onclick="formAluguelParcela()">Novo recebível</button>'
+        + '<button class="btn sec" onclick="formGerarMensalidades()">Gerar mensalidades</button>')
+      + '<button class="btn sec" onclick="exportarAlugueis()">Baixar planilha</button>')
+    + '<div class="kpis">'
+    + kpi('A receber', moeda(d.aReceber), 'com os filtros atuais', 'd')
+    + kpi('Em atraso', d.atrasados.length,
+        d.atrasados.length ? moeda(rd(d.atrasados.reduce((s,a) => s + n(a.VALOR), 0))) + ' vencidos' : 'nada vencido',
+        d.atrasados.length ? 'n' : 'p')
+    + kpi('Recebido', moeda(d.recebido),
+        Math.abs(d.diferenca) > 0.01
+          ? (d.diferenca > 0 ? moeda(d.diferenca) + ' a mais que o lançado'
+                             : moeda(Math.abs(d.diferenca)) + ' a menos que o lançado')
+          : 'igual ao lançado', 'b')
+    + '</div>'
+    + '<div class="filtros slim">' + campoBusca('Imóvel, inquilino, mês…')
+    + sel('aluImovel','Imóvel', [['','Todos']].concat(imoveis().map(i => [i.ID, nomeImovel(i)])),
+        FILTROS.aluImovel||'', '', 'onchange="setF(\'aluImovel\',this.value)"')
+    + sel('aluComp','Mês', [['','Todos']].concat(comps.map(c => [c, competenciaBR(c)])),
+        FILTROS.aluComp||'', '', 'onchange="setF(\'aluComp\',this.value)"')
+    + sel('aluSit','Situação', [['','Todas'],['A receber','A receber'],['Atrasado','Atrasado'],['Pago','Pago']],
+        FILTROS.aluSit||'', '', 'onchange="setF(\'aluSit\',this.value)"')
+    + '<div class="campo limpar"><label>&nbsp;</label>'
+      + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
+    + '</div>'
+    + '<div class="tw"><table class="densa"><thead><tr><th>Imóvel</th><th>Mês</th><th>Vencimento</th>'
+    + '<th class="num">Valor lançado</th><th>Pagamento</th><th class="num">Valor pago</th>'
+    + '<th class="num">Diferença</th><th>Situação</th><th></th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+    + '<p class="mini">A baixa acontece sozinha quando o crédito é conciliado na conciliação bancária. '
+    + 'Quando o sistema não reconhece quem pagou, use <b>Baixar</b> e escolha o crédito na lista: '
+    + 'da próxima vez ele já reconhece aquele pagador.</p>';
+}
+function aluguelImoveis(){
+  const L = imoveis().slice().sort((a,b) => nomeImovel(a).localeCompare(nomeImovel(b)));
+  const linhas = L.length ? L.map(i => {
+    const abertos = (DB.ALUGUEL_PARCELAS||[]).filter(a => a.IMOVEL_ID === i.ID && !aluguelPago(a));
+    const aprendido = String(i.PAGADORES||'').split('|').map(x => x.trim()).filter(Boolean);
+    return '<tr'+(String(i.ATIVO||'SIM').toUpperCase() === 'NAO' ? ' class="desfeita"' : '')+'>'
+      + '<td><b>'+esc(nomeImovel(i))+'</b>'
+        + (i.ENDERECO ? '<div class="mini">'+esc(i.ENDERECO)+'</div>' : '')+'</td>'
+      + '<td>'+esc(i.INQUILINO || '—')+'</td>'
+      + '<td class="num">'+moeda(i.VALOR)+'</td>'
+      + '<td>'+(n(i.DIA_VENC) ? 'dia ' + n(i.DIA_VENC) : '—')+'</td>'
+      + '<td>'+(i.INICIO ? dataBR(i.INICIO) : '—') + (i.FIM ? ' a ' + dataBR(i.FIM) : '')+'</td>'
+      + '<td class="num">'+abertos.length+'</td>'
+      + '<td>'+(aprendido.length
+          ? '<span class="tag t-ok" title="'+esc(aprendido.join(' · '))+'">aprendeu ('+aprendido.length+')</span>'
+          : '<span class="mini">aprende na primeira baixa</span>')+'</td>'
+      + '<td style="text-align:right;white-space:nowrap">'
+      + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formImovel(\''+i.ID+'\')">Editar</button> ')
+      + (podeExcluir() ? '<button class="btn sm per" onclick="apagarImovel(\''+i.ID+'\')">Excluir</button>' : '')
+      + seloAutoria(i) + '</td></tr>';
+  }).join('')
+    : '<tr><td colspan="8">' + vazio('Nenhum imóvel cadastrado',
+        'Cadastre o imóvel com o valor e o dia do vencimento; as mensalidades saem daí.') + '</td></tr>';
+  return cabecAluguel(soLeitura() ? '' : '<button class="btn" onclick="formImovel()">Novo imóvel</button>')
+    + '<div class="tw"><table class="densa"><thead><tr><th>Imóvel</th><th>Inquilino</th>'
+    + '<th class="num">Aluguel</th><th>Vence</th><th>Vigência</th><th class="num">Em aberto</th>'
+    + '<th>Pagador</th><th></th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+    + '<p class="mini">O sistema aprende quem paga cada imóvel a cada baixa feita à mão: guarda o CPF/CNPJ '
+    + 'e as palavras do nome que vieram no extrato. Excluir um imóvel só é possível quando ele não tem '
+    + 'nenhum recebível lançado.</p>';
+}
+function aluguelResumo(){
+  const porImovel = imoveis().map(i => {
+    const L = (DB.ALUGUEL_PARCELAS||[]).filter(a => a.IMOVEL_ID === i.ID);
+    const pagos = L.filter(aluguelPago);
+    const abertos = L.filter(a => !aluguelPago(a));
+    const atraso = abertos.filter(a => situacaoAluguel(a) === 'Atrasado');
+    return {i, L, pagos, abertos, atraso,
+      previsto: rd(pagos.reduce((s,a) => s + n(a.VALOR), 0)),
+      recebido: rd(pagos.reduce((s,a) => s + n(a.VALOR_PAGO), 0)),
+      emAberto: rd(abertos.reduce((s,a) => s + n(a.VALOR), 0))};
+  }).filter(x => x.L.length);
+  const linhas = porImovel.length ? porImovel.map(x =>
+    '<tr><td><b>'+esc(nomeImovel(x.i))+'</b></td>'
+    + '<td class="num">'+x.pagos.length+'</td>'
+    + '<td class="num">'+moeda(x.recebido)+'</td>'
+    + '<td class="num">'+(Math.abs(rd(x.recebido - x.previsto)) > 0.01
+        ? (x.recebido > x.previsto ? '+' : '') + moeda(rd(x.recebido - x.previsto)) : '—')+'</td>'
+    + '<td class="num">'+x.abertos.length+'</td>'
+    + '<td class="num">'+moeda(x.emAberto)+'</td>'
+    + '<td>'+(x.atraso.length ? '<span class="tag t-pend">'+x.atraso.length+' em atraso</span>'
+                              : '<span class="tag t-ok">em dia</span>')+'</td></tr>').join('')
+    : '<tr><td colspan="7">' + vazio('Nada para resumir','Lance as mensalidades dos imóveis.') + '</td></tr>';
+  const semana = (DB.ALUGUEL_PARCELAS||[]).filter(a => !aluguelPago(a)
+    && String(a.VENCIMENTO||'') >= hoje() && diasEntre(a.VENCIMENTO, hoje()) <= 7)
+    .sort((a,b) => String(a.VENCIMENTO).localeCompare(String(b.VENCIMENTO)));
+  return '<div class="tw"><table class="densa"><thead><tr><th>Imóvel</th><th class="num">Meses pagos</th>'
+    + '<th class="num">Recebido</th><th class="num">Diferença</th><th class="num">Em aberto</th>'
+    + '<th class="num">Valor em aberto</th><th>Situação</th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
+    + (semana.length
+        ? '<p class="mini" style="margin-top:12px"><b>Vencem nos próximos 7 dias:</b> '
+          + semana.map(a => esc(nomeImovel(imovelDe(a.IMOVEL_ID)) + ' (' + dataBR(a.VENCIMENTO) + ')')).join(' · ')
+          + '</p>'
+        : '<p class="mini" style="margin-top:12px">Nenhum aluguel vence nos próximos 7 dias.</p>');
+}
+
+/* ── Cadastro do imóvel ── */
+function formImovel(id){
+  if (bloqueiaConsulta()) return;
+  const i = id ? (imovelDe(id) || {}) : {};
+  const sabe = String(i.PAGADORES||'').trim();
+  modal(id ? 'Editar imóvel' : 'Novo imóvel',
+    '<div class="grade">'
+    + inp('imNome','Imóvel', i.NOME||'', 'full', 'text', 'placeholder="Sala 1203, Casa da praia…"')
+    + inp('imInq','Inquilino', i.INQUILINO||'', '', 'text', 'placeholder="quem paga o aluguel"')
+    + inp('imEnd','Endereço', i.ENDERECO||'')
+    + inp('imValor','Valor do aluguel', i.VALOR||'', '', 'text', 'inputmode="decimal"')
+    + inp('imDia','Dia do vencimento', i.DIA_VENC||'', '', 'text', 'inputmode="numeric" placeholder="10"')
+    + sel('imAtivo','Situação', [['SIM','Ativo'],['NAO','Encerrado']],
+        String(i.ATIVO||'').toUpperCase() === 'NAO' ? 'NAO' : 'SIM')
+    + inp('imIni','Início do contrato', i.INICIO||'', '', 'date')
+    + inp('imFim','Fim do contrato', i.FIM||'', '', 'date')
+    + '<div class="campo full"><label for="imObs">Observações</label>'
+      + '<textarea id="imObs" rows="2" placeholder="o nome que aparece no extrato, a imobiliária, o que ajudar a reconhecer o pagamento">'
+      + esc(i.OBS||'') + '</textarea></div>'
+    + '</div>'
+    + (sabe
+        ? '<p class="mini">O sistema já reconhece este pagador por: <b>'
+          + esc(sabe.split('|').join(' · ')) + '</b></p>'
+        : '<p class="mini">O que estiver em observações ajuda a reconhecer o crédito no extrato já no '
+          + 'primeiro mês; depois o sistema aprende sozinho, a cada baixa feita à mão.</p>'),
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" onclick="gravarImovel(\''+(id||'')+'\')">Salvar</button>',
+    'estreita');
+}
+async function gravarImovel(id){
+  if (bloqueiaConsulta()) return;
+  const nome = val('imNome');
+  if (!nome) return toast('Dê um nome ao imóvel.','erro');
+  const valor = n(val('imValor'));
+  if (valor <= 0) return toast('Informe o valor do aluguel.','erro');
+  const dia = n(val('imDia'));
+  if (dia < 1 || dia > 31) return toast('O dia do vencimento vai de 1 a 31.','erro');
+  const atual = id ? (imovelDe(id) || {}) : {};
+  const reg = Object.assign({}, atual, {ID: id || uid('im'), NOME:nome, INQUILINO:val('imInq'),
+    ENDERECO:val('imEnd'), VALOR:rd(valor), DIA_VENC:dia, INICIO:val('imIni'), FIM:val('imFim'),
+    ATIVO:val('imAtivo') || 'SIM', OBS:val('imObs')});
+  fecharModal();
+  await salvar('ALUGUEIS', reg, true);
+  toast(id ? 'Imóvel atualizado.' : 'Imóvel cadastrado. Use "Gerar mensalidades" para lançar os meses.','ok');
+}
+async function apagarImovel(id){
+  if (bloqueiaExclusao()) return;
+  const i = imovelDe(id); if (!i) return;
+  const usa = (DB.ALUGUEL_PARCELAS||[]).filter(a => a.IMOVEL_ID === id).length;
+  if (usa) return toast('"'+nomeImovel(i)+'" tem '+usa+' recebível(is) lançado(s). Apague-os antes, '
+    + 'ou marque o imóvel como encerrado.','erro');
+  if (!confirm('Excluir o imóvel "'+nomeImovel(i)+'"?')) return;
+  await excluir('ALUGUEIS', id);
+  render(); toast('Imóvel excluído.','ok');
+}
+
+/* ── O recebível, lançado ou corrigido à mão ── */
+function formAluguelParcela(id){
+  if (bloqueiaConsulta()) return;
+  if (!imoveis().length) return toast('Cadastre um imóvel antes.','erro');
+  const a = id ? (aluguelDe(id) || {}) : {};
+  const comp = a.COMPETENCIA || competenciaHoje();
+  const lista = imoveisAtivos().concat(
+    imoveis().filter(i => String(i.ATIVO||'').toUpperCase() === 'NAO' && i.ID === a.IMOVEL_ID));
+  const padrao = imovelDe(a.IMOVEL_ID) || lista[0] || {};
+  modal(id ? 'Editar recebível' : 'Novo recebível',
+    '<div class="grade">'
+    + sel('apImovel','Imóvel', lista.map(i => [i.ID, nomeImovel(i)]), a.IMOVEL_ID || padrao.ID, 'full',
+        'onchange="mudouImovelAluguel()"')
+    + inp('apComp','Mês de competência', comp, '', 'month', 'onchange="mudouImovelAluguel()"')
+    + inp('apVenc','Vencimento', a.VENCIMENTO || vencimentoAluguel(comp, padrao.DIA_VENC), '', 'date')
+    + inp('apValor','Valor lançado', a.VALOR || padrao.VALOR || '', '', 'text', 'inputmode="decimal"')
+    + (id && aluguelPago(a)
+        ? inp('apPgto','Data do pagamento', a.DATA_PGTO||'', '', 'date')
+          + inp('apPago','Valor pago', a.VALOR_PAGO||'', '', 'text', 'inputmode="decimal"')
+        : '')
+    + '<div class="campo full"><label for="apObs">Observações</label>'
+      + '<textarea id="apObs" rows="2">'+esc(a.OBS||'')+'</textarea></div>'
+    + '</div>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" onclick="gravarAluguelParcela(\''+(id||'')+'\')">Salvar</button>',
+    'estreita');
+}
+/* trocar o imóvel na janela já acerta o valor e o vencimento sugeridos */
+function mudouImovelAluguel(){
+  const im = imovelDe(val('apImovel')); if (!im) return;
+  const v = document.getElementById('apValor'), d = document.getElementById('apVenc');
+  if (v && !n(v.value)) v.value = im.VALOR || '';
+  if (d && !d.value) d.value = vencimentoAluguel(val('apComp') || competenciaHoje(), im.DIA_VENC);
+}
+async function gravarAluguelParcela(id){
+  if (bloqueiaConsulta()) return;
+  const imovel = val('apImovel');
+  if (!imovel) return toast('Escolha o imóvel.','erro');
+  const comp = val('apComp');
+  if (!/^\d{4}-\d{2}$/.test(comp)) return toast('Informe o mês de competência.','erro');
+  const valor = n(val('apValor'));
+  if (valor <= 0) return toast('Informe o valor do aluguel.','erro');
+  const repetido = (DB.ALUGUEL_PARCELAS||[]).find(x => x.IMOVEL_ID === imovel
+    && x.COMPETENCIA === comp && x.ID !== id);
+  if (repetido) return toast('Já existe um recebível de ' + competenciaBR(comp) + ' para este imóvel.','erro');
+  const atual = id ? (aluguelDe(id) || {}) : {};
+  const reg = Object.assign({}, atual, {ID: id || uid('al'), IMOVEL_ID:imovel, COMPETENCIA:comp,
+    VENCIMENTO: val('apVenc') || vencimentoAluguel(comp, (imovelDe(imovel)||{}).DIA_VENC),
+    VALOR: rd(valor), OBS: val('apObs'),
+    STATUS: atual.STATUS || STATUS_ALUGUEL.ABERTO});
+  if (id && aluguelPago(atual)){
+    reg.DATA_PGTO = val('apPgto') || atual.DATA_PGTO;
+    reg.VALOR_PAGO = n(val('apPago')) ? rd(n(val('apPago'))) : atual.VALOR_PAGO;
+  }
+  fecharModal();
+  await salvar('ALUGUEL_PARCELAS', reg, true);
+  toast(id ? 'Recebível atualizado.' : 'Recebível lançado.','ok');
+}
+function formGerarMensalidades(){
+  if (bloqueiaConsulta()) return;
+  if (!imoveisAtivos().length) return toast('Cadastre um imóvel ativo antes.','erro');
+  const previa = imoveisAtivos().map(im => ({im, qtd: competenciasFaltando(im, somaCompetencia(competenciaHoje(), 11)).length}));
+  const total = previa.reduce((s,x) => s + x.qtd, 0);
+  modal('Gerar mensalidades',
+    sel('gmMeses','Gerar até quantos meses à frente', [[3,'3 meses'],[6,'6 meses'],[12,'12 meses'],[24,'24 meses']], 12)
+    + '<p class="mini">Serão lançados os meses que ainda não existem, de cada imóvel ativo, respeitando a '
+    + 'vigência do contrato. Rodar de novo não duplica nada.</p>'
+    + (total
+        ? '<div class="tw" style="margin-top:10px"><table class="densa"><thead><tr><th>Imóvel</th>'
+          + '<th class="num">Meses a lançar (12 meses)</th></tr></thead><tbody>'
+          + previa.filter(x => x.qtd).map(x => '<tr><td>'+esc(nomeImovel(x.im))+'</td>'
+            + '<td class="num">'+x.qtd+'</td></tr>').join('')
+          + '</tbody></table></div>'
+        : '<p class="aviso">Os próximos 12 meses já estão todos lançados.</p>'),
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn" onclick="confirmarGerarMensalidades()">Gerar</button>');
+}
+function confirmarGerarMensalidades(){
+  const meses = n(val('gmMeses')) || 12;
+  fecharModal();
+  gerarMensalidades(meses);
+}
+
+/* ── Baixa manual: escolher o crédito do extrato ──
+   É aqui que o sistema aprende. A lista mostra os créditos ainda pendentes,
+   os mais próximos do valor primeiro, e dá também a saída para o aluguel que
+   não passou pelo banco — dinheiro, pagamento direto. */
+function creditosParaAluguel(a){
+  const alvo = n(a.VALOR);
+  return (DB.EXTRATO||[]).filter(m => m.STATUS === 'Pendente' && n(m.VALOR) > 0)
+    .map(m => ({m, dif: Math.abs(n(m.VALOR) - alvo), casou: casaImovel(imovelDe(a.IMOVEL_ID), m)}))
+    .sort((x,y) => (y.casou ? 1 : 0) - (x.casou ? 1 : 0)
+                || x.dif - y.dif
+                || String(y.m.DATA).localeCompare(String(x.m.DATA)))
+    .slice(0, 40);
+}
+function formBaixaAluguel(id){
+  if (bloqueiaConsulta()) return;
+  const a = aluguelDe(id); if (!a) return toast('Recebível não encontrado.','erro');
+  const im = imovelDe(a.IMOVEL_ID);
+  const cr = creditosParaAluguel(a);
+  const linhas = cr.length ? cr.map(x =>
+    '<tr><td><input type="radio" name="bxMov" value="'+esc(x.m.ID)+'" onchange="escolheuCreditoAluguel(\''+esc(x.m.ID)+'\')"></td>'
+    + '<td>'+dataBR(x.m.DATA)+'</td>'
+    + '<td>'+esc(String(x.m.IDENTIFICACAO||'').slice(0,70))
+      + (x.casou ? ' <span class="tag t-ok">'+(x.casou === 'doc' ? 'CPF/CNPJ confere' : 'nome confere')+'</span>' : '')+'</td>'
+    + '<td class="num">'+moeda(x.m.VALOR)+'</td>'
+    + '<td class="num">'+(Math.abs(x.dif) > 0.01
+        ? '<span class="mini">dif. '+moeda(x.dif)+'</span>' : '<span class="tag t-ok">igual</span>')+'</td></tr>').join('')
+    : '<tr><td colspan="5">'+vazio('Nenhum crédito pendente no extrato',
+        'Importe o extrato na conciliação bancária, ou dê a baixa por fora preenchendo a data e o valor abaixo.')+'</td></tr>';
+  modal('Baixar aluguel · ' + nomeImovel(im),
+    '<p class="mini" style="margin-bottom:10px">'+esc(competenciaBR(a.COMPETENCIA))
+    + ' · vence em ' + dataBR(a.VENCIMENTO) + ' · lançado <b>' + moeda(a.VALOR) + '</b>'
+    + (im && im.INQUILINO ? ' · inquilino ' + esc(im.INQUILINO) : '') + '</p>'
+    + '<div class="tw" style="max-height:300px;overflow:auto"><table class="densa"><thead><tr><th></th><th>Data</th>'
+    + '<th>Descrição no extrato</th><th class="num">Valor</th><th class="num"></th></tr></thead>'
+    + '<tbody>'+linhas+'</tbody></table></div>'
+    + '<p class="mini" style="margin:10px 0 6px">Ou informe a baixa por fora do banco:</p>'
+    + '<div class="grade">'
+    + inp('bxData','Data do pagamento', hoje(), '', 'date')
+    + inp('bxValor','Valor pago', a.VALOR||'', '', 'text', 'inputmode="decimal"')
+    + '</div>'
+    + '<p class="mini">Escolhendo um crédito do extrato, ele é conciliado e o sistema passa a reconhecer '
+    + 'esse pagador para este imóvel nos próximos meses.</p>',
+    '<button class="btn sec" onclick="fecharModal()">Cancelar</button>'
+    + '<button class="btn ok" onclick="confirmarBaixaAluguel(\''+id+'\')">Dar baixa</button>', 'larga');
+}
+/* marcar o crédito já acerta o valor pago e a data da baixa por fora */
+function escolheuCreditoAluguel(movId){
+  const m = (DB.EXTRATO||[]).find(x => x.ID === movId); if (!m) return;
+  const v = document.getElementById('bxValor'), d = document.getElementById('bxData');
+  if (v) v.value = String(rd(Math.abs(n(m.VALOR)))).replace('.', ',');
+  if (d) d.value = m.DATA || hoje();
+}
+function movEscolhidoAluguel(){
+  const e = document.querySelector('input[name="bxMov"]:checked');
+  return e ? e.value : '';
+}
+async function confirmarBaixaAluguel(id){
+  if (bloqueiaConsulta()) return;
+  const a = aluguelDe(id); if (!a) return;
+  const movId = movEscolhidoAluguel();
+  if (movId){
+    fecharModal();
+    return conciliar(movId, id);       // mesmo caminho da conciliação bancária
+  }
+  const data = val('bxData') || hoje();
+  const valor = n(val('bxValor'));
+  if (valor <= 0) return toast('Informe o valor pago, ou escolha um crédito do extrato.','erro');
+  fecharModal();
+  salvarLoteRapido([{aba:'ALUGUEL_PARCELAS', registro: Object.assign({}, a, {
+    STATUS: STATUS_ALUGUEL.PAGO, DATA_PGTO: data, VALOR_PAGO: rd(valor), MOV_ID:''})}]);
+  const dif = rd(valor - n(a.VALOR));
+  toast('Aluguel baixado' + (Math.abs(dif) > 0.01
+    ? ' — lançado ' + moeda(a.VALOR) + ', pago ' + moeda(valor) + '.' : '.'), 'ok');
+}
+async function desfazerBaixaAluguel(id){
+  const a = aluguelDe(id); if (!a) return;
+  /* veio da conciliação: desfazer ali devolve o movimento ao extrato junto */
+  if (a.MOV_ID && (DB.EXTRATO||[]).some(m => m.ID === a.MOV_ID)) return desfazer(a.MOV_ID);
+  if (bloqueiaExclusao()) return;
+  if (!confirm('Desfazer a baixa deste aluguel? Ele volta para "a receber".')) return;
+  salvarLoteRapido(reverterAluguel(a).lote);
+  toast('Baixa desfeita.','ok');
+}
+function exportarAlugueis(){
+  const d = dadosAlugueis();
+  if (!d.L.length) return toast('Nada para exportar com estes filtros.','erro');
+  baixarExcel('alugueis-particulares',
+    ['Imóvel','Inquilino','Mês','Vencimento','Valor lançado','Data do pagamento','Valor pago',
+     'Diferença','Situação','Observações'],
+    d.L.map(a => { const im = imovelDe(a.IMOVEL_ID) || {};
+      return [nomeImovel(im), im.INQUILINO||'', competenciaBR(a.COMPETENCIA),
+        a.VENCIMENTO ? dataBR(a.VENCIMENTO) : '', n(a.VALOR),
+        a.DATA_PGTO ? dataBR(a.DATA_PGTO) : '', aluguelPago(a) ? n(a.VALOR_PAGO) : '',
+        aluguelPago(a) ? difAluguel(a) : '', situacaoAluguel(a), a.OBS||'']; }),
+    'Aluguéis');
 }
 
 /* ══════════════════ TELA DO HISTÓRICO ══════════════════
@@ -5743,6 +6321,15 @@ function montarCredito(){
       titulo:c.CLIENTE || c.DESCRICAO || '—', sub:c.CATEGORIA || 'Avulso',
       detalhe:c.DESCRICAO || '', doc:'', proc:'', nome:c.CLIENTE, pasta:'' });
   });
+  /* os aluguéis em aberto: o crédito do inquilino cai no mesmo extrato e é
+     conciliado pelo mesmo caminho das parcelas */
+  (DB.ALUGUEL_PARCELAS||[]).filter(a => !aluguelPago(a)).forEach(a => {
+    const im = imovelDe(a.IMOVEL_ID);
+    out.push({ tipo:'aluguel', id:a.ID, imovel:a.IMOVEL_ID, valor:n(a.VALOR), venc:a.VENCIMENTO,
+      titulo: nomeImovel(im), sub:'Aluguel · ' + competenciaBR(a.COMPETENCIA),
+      detalhe:(im && im.INQUILINO ? 'Inquilino: ' + im.INQUILINO : (im && im.ENDERECO) || ''),
+      doc:'', proc:'', nome:(im && im.INQUILINO) || nomeImovel(im), pasta:'' });
+  });
   return out;
 }
 /* Lista completa, usada no vínculo manual: inclui as parcelas de pastas
@@ -5916,6 +6503,11 @@ function sugestoes(mov, ignorarData){
     } else if (c.lanc && pag.porNome.has(c.lanc)){
       s += 22; por.push('a mesma empresa já pagou esta pasta antes');
     }
+    if (c.tipo === 'aluguel'){
+      const casou = casaImovel(imovelDe(c.imovel), mov);
+      if (casou === 'doc'){ s += 40; por.push('o CPF/CNPJ de quem paga este imóvel'); }
+      else if (casou === 'nome'){ s += 25; por.push('o nome de quem paga este imóvel'); }
+    }
 
     if (!ignorarData){
       const d = diasEntre(c.venc, mov.DATA);
@@ -5943,6 +6535,24 @@ function sugestoes(mov, ignorarData){
     };
     pag.porDoc.forEach((data, lanc) => poe(lanc, true));
     pag.porNome.forEach((data, lanc) => poe(lanc, false));
+    /* No aluguel o valor bater é exceção, não regra: reajuste, multa, desconto
+       e pagamento parcial mudam o número quase todo mês. Quando o pagador é
+       reconhecido, o aluguel em aberto mais antigo daquele imóvel entra na
+       lista mesmo fora da trava de R$ 1,00, com a diferença escrita. */
+    const porImovel = new Map();
+    candidatosCredito().forEach(c => {
+      if (c.tipo !== 'aluguel' || jaTem.has(c.id)) return;
+      const atual = porImovel.get(c.imovel);
+      if (!atual || String(c.venc) < String(atual.venc)) porImovel.set(c.imovel, c);
+    });
+    porImovel.forEach(c => {
+      const casou = casaImovel(imovelDe(c.imovel), mov);
+      if (!casou) return;
+      jaTem.add(c.id);
+      extras.push({c, score: casou === 'doc' ? 38 : 24,
+        por:[casou === 'doc' ? 'o CPF/CNPJ de quem paga este imóvel' : 'o nome de quem paga este imóvel',
+             'valor diferente do lançado (' + moeda(Math.abs(c.valor - vm)) + ')']});
+    });
     extras.forEach(x => res.push(x));
   }
   return res.sort((a,b) => b.score - a.score).slice(0,6);
@@ -6212,6 +6822,12 @@ function listaNaoIdentificados(L){
 }
 /* descreve o destino de um movimento já conciliado; um movimento pode ter vários */
 function alvoUnico(id){
+  const al = aluguelDe(id);
+  if (al){ const im = imovelDe(al.IMOVEL_ID);
+    return {tipo:'aluguel', id, a:al, im,
+      quem:'<b>'+esc(nomeImovel(im))+'</b><div class="mini">Aluguel · '
+           + esc(competenciaBR(al.COMPETENCIA)) + '</div>',
+      resumo:nomeImovel(im) + ' · ' + competenciaBR(al.COMPETENCIA), cli:0, esc:n(al.VALOR)}; }
   const p = parcDe(id);
   if (p){ const l = lancDe(p.LANC_ID);
     return {tipo:'parcela', id, p, l, quem:pastaCliente(l.PASTA, l.CLIENTE),
@@ -6441,6 +7057,8 @@ function comissoesDoRecebimento(cr, valor, data){
 function loteDoAlvo(m, alvoId, valor, forcar){
   const p = parcDe(alvoId);
   if (p) return loteParcela(m, p, valor);
+  const al = aluguelDe(alvoId);
+  if (al) return loteAluguel(m, al, valor);
   const cp = indices().cp.get(alvoId);
   if (cp) return lotePagamento(m, cp, valor, forcar);
   const cr = indices().cr.get(alvoId);
@@ -6934,6 +7552,7 @@ async function ajustarEConciliar(movId, alvoId, forcar){
 /* ── Desfazer ── */
 function reverterAlvo(a){
   const lote = [], apagar = [];
+  if (a.tipo === 'aluguel') return reverterAluguel(a.a);
   if (a.tipo === 'parcela'){
     const p = a.p, l = a.l;
     const cp = (DB.CONTAS_PAGAR||[]).find(c => c.ID === p.CP_ID || (c.PARCELA_ID === p.ID && c.CATEGORIA === 'Repasse a cliente'));
