@@ -337,6 +337,7 @@ table.densa td.texto .mini{display:block}
 .chipGYF b{font-size:12.5px;font-weight:700;color:var(--ink)}
 .chipGYF:hover{border-color:var(--line);color:var(--ink2)}
 .chipGYF.ok b{color:var(--pos)} .chipGYF.err b{color:var(--neg)} .chipGYF.nad b{color:var(--brass)}
+.chipGYF.gui b{color:var(--brand)}
 .chipGYF.on{border-color:var(--brand);background:var(--brand);color:#fff}
 .chipGYF.on b{color:#fff}
 .filtros .campo.curto{flex:0 1 180px}
@@ -355,6 +356,10 @@ tr.desfeita>td b{font-weight:600}
 th.confereCel,td.confereCel{width:134px}
 select.emLinha{border:1px solid var(--line);border-radius:var(--r);padding:4px 6px;font:inherit;
   font-size:12px;background:#fff;width:100%;min-width:0}
+/* guia não sacada: um quadradinho verde entre a observação e os anexos */
+th.guiaCel,td.guiaCel{width:1%;white-space:nowrap;text-align:center}
+th.guiaCel{font-size:10px;line-height:1.15}
+input.checkGuia{width:17px;height:17px;accent-color:var(--pos);cursor:pointer;margin:0;vertical-align:middle}
 td.anexCel{white-space:nowrap}
 th.anexCel,td.anexCel{width:1%}
 td.anexCel .anexos{display:flex;align-items:center;gap:4px}
@@ -497,7 +502,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v19.2';
+const VERSAO_APP = 'v19.3';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1337,7 +1342,7 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'pegouAnexoGYF', 'desfazerHistorico', 'confirmarDesfazerHistorico',
   'gravarImovel', 'apagarImovel', 'gravarAluguelParcela', 'confirmarGerarMensalidades',
   'confirmarBaixaAluguel', 'desfazerBaixaAluguel', 'formImovel', 'formAluguelParcela',
-  'formGerarMensalidades', 'formBaixaAluguel'];
+  'formGerarMensalidades', 'formBaixaAluguel', 'marcarGuiaGYF'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -4120,12 +4125,14 @@ function dadosGYFConta(){
     total: L.length,
     certo: L.filter(c => confereGYF(c) === 'CORRETO').length,
     errado: L.filter(c => confereGYF(c) === 'ERRADO').length,
-    nada: L.filter(c => !confereGYF(c)).length};
+    nada: L.filter(c => !confereGYF(c)).length,
+    guia: L.filter(guiaNaoSacada).length};
   if (FILTROS.gyfDif === 'certo') L = L.filter(c => confereGYF(c) === 'CORRETO');
   if (FILTROS.gyfDif === 'errado') L = L.filter(c => confereGYF(c) === 'ERRADO');
   if (FILTROS.gyfDif === 'nada') L = L.filter(c => !confereGYF(c));
   if (FILTROS.gyfDif === 'valor') L = L.filter(c => difConferido(c));
   if (FILTROS.gyfDif === 'obs') L = L.filter(c => String(c.OBS||'').trim());
+  if (FILTROS.gyfDif === 'guia') L = L.filter(guiaNaoSacada);
   return {L, todos, marca, inicial:o.inicial,
     credito: rd(L.reduce((t,c) => t + n(c.CREDITO), 0)),
     debito:  rd(L.reduce((t,c) => t + n(c.DEBITO), 0)),
@@ -4263,9 +4270,15 @@ function gyfConta(){
         ? (c.OBS ? esc(c.OBS) : '<span class="mini">—</span>')
         : '<input class="emLinha obs" value="'+esc(c.OBS||'')+'" '
           + 'onchange="campoGYF(\''+c.ID+'\',\'OBS\',this.value)">') + '</td>'
+    + '<td class="guiaCel">' + (soLeitura()
+        ? (guiaNaoSacada(c) ? '<span class="tag t-ok">não sacada</span>' : '<span class="mini">—</span>')
+        : '<input type="checkbox" class="checkGuia" id="guia_'+c.ID+'"'
+          + (guiaNaoSacada(c) ? ' checked' : '')
+          + ' title="Marque quando a guia ainda não foi sacada"'
+          + ' onchange="marcarGuiaGYF(\''+c.ID+'\',this.checked)">') + '</td>'
     + celulaAnexoGYF(c)
     + '</tr>').join('')
-    : '<tr><td colspan="10">' + vazio(
+    : '<tr><td colspan="11">' + vazio(
         d.todos ? 'Nada com estes filtros' : 'Conta corrente vazia',
         d.todos ? 'Tente outra busca ou limpe os filtros.'
                 : 'Importe o extrato que o GYF mandou, em Excel ou PDF.') + '</td></tr>';
@@ -4283,11 +4296,16 @@ function gyfConta(){
     + chip('certo', m.certo, 'ok', 'ok', 'Marcados como valor correto — clique para ver só eles')
     + chip('errado', m.errado, 'erro', 'err', 'Marcados como valor errado — clique para ver só eles')
     + chip('nada', m.nada, 'sem marca', 'nad', 'Ainda sem conferência — clique para ver só eles')
+    + chip('guia', m.guia, 'guia', 'gui', 'Guia ainda não sacada — clique para ver só eles')
     + '</div>';
   return cabecGYF(
       (soLeitura() ? '' : '<button class="btn sm" onclick="formGYFConta()">Novo lançamento</button>')
-    + (soLeitura() ? '' : '<button class="btn sm sec" onclick="formImportarGYF(\'conta\')">Importar planilha ou PDF</button>')
-    + '<button class="btn sm sec" onclick="exportarGYFConta()">Baixar planilha</button>', resumo)
+    /* rótulos curtos: com cinco contagens no meio, "Importar planilha ou PDF"
+       por extenso jogava os botões para uma segunda linha */
+    + (soLeitura() ? '' : '<button class="btn sm sec" title="Importar planilha ou PDF" '
+        + 'onclick="formImportarGYF(\'conta\')">Importar</button>')
+    + '<button class="btn sm sec" title="Baixar a conta corrente em planilha" '
+    + 'onclick="exportarGYFConta()">Baixar</button>', resumo)
     /* sem os cartões de crédito, débito e saldo: eles repetiam o rodapé da
        tabela e empurravam os lançamentos para fora da tela */
     + '<div class="filtros slim">' + campoBusca('Cliente, ficha, observação…')
@@ -4302,7 +4320,8 @@ function gyfConta(){
         FILTROS.gyfTipo||'', 'curto', 'onchange="setF(\'gyfTipo\',this.value)"')
     + sel('gyfDif','Conferência', [['','Todas as linhas'],['certo','Valor correto'],
         ['errado','Valor errado'],['nada','Ainda sem marca'],
-        ['valor','Valor conferido diferente'],['obs','Com observação']],
+        ['valor','Valor conferido diferente'],['obs','Com observação'],
+        ['guia','Guia não sacada']],
         FILTROS.gyfDif||'', '', 'onchange="setF(\'gyfDif\',this.value)"')
     + '<div class="campo limpar"><label>&nbsp;</label>'
       + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
@@ -4311,13 +4330,16 @@ function gyfConta(){
     + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th>'
     + '<th class="confereCel">Conferência</th>'
     + '<th class="confCel">Valor conferido</th><th class="obsCel">Obs</th>'
+    /* cabeçalho curto de propósito: "Guia não sacada" por extenso roubava a
+       largura do nome do cliente, que passava a quebrar em três linhas */
+    + '<th class="guiaCel" title="Guia ainda não sacada">Guia</th>'
     + '<th class="anexCel">Anexos</th></tr></thead>'
     + '<tbody>'+linhas+'</tbody>'
     + '<tfoot><tr><th colspan="2">Total · saldo anterior '+nMoeda(d.inicial)+'</th>'
     + '<th class="num">'+nMoeda(d.credito)+'</th>'
     + '<th class="num">'+nMoeda(d.debito)+'</th><th class="num">'+nMoeda(d.saldoFim)+'</th><th></th>'
     + '<th class="confereCel"></th>'
-    + '<th class="num confCel">'+nMoeda(d.conferido)+'</th><th></th><th></th></tr></tfoot>'
+    + '<th class="num confCel">'+nMoeda(d.conferido)+'</th><th></th><th></th><th></th></tr></tfoot>'
     + '</table></div>'
     + aviso_teto(mostrar.length, d.L.length, true)
     + voltarTetoGYF(d.L.length)
@@ -4536,13 +4558,14 @@ function exportarGYFConta(){
   if (!d.L.length) return toast('Nada para exportar com estes filtros.','erro');
   baixarExcel('gyf-conta-corrente',
     ['Data','Cliente','Crédito KN','Débito KN','Saldo KN (calculado)','Saldo no arquivo','Diferença',
-     'Depósito do GYF','Ficha','Observação'],
+     'Depósito do GYF','Ficha','Observação','Guia não sacada'],
     d.L.map(c => [dataBR(c.DATA), c.CLIENTE||'', n(c.CREDITO) ? rd(n(c.CREDITO)) : '',
                   n(c.DEBITO) ? rd(n(c.DEBITO)) : '', rd(c._saldo),
                   confereGYF(c) === 'CORRETO' ? 'Valor correto'
                     : (confereGYF(c) === 'ERRADO' ? 'Valor errado' : ''),
                   String(c.VALOR_CONFERIDO||'').trim() === '' ? '' : rd(n(c.VALOR_CONFERIDO)),
-                  ehDepositoGYF(c) ? 'SIM' : '', c.FICHA||'', c.OBS||'']),
+                  ehDepositoGYF(c) ? 'SIM' : '', c.FICHA||'', c.OBS||'',
+                  guiaNaoSacada(c) ? 'SIM' : '']),
     'Conta corrente GYF');
 }
 
@@ -4563,6 +4586,13 @@ function campoGYF(id, campo, valor){
   invalidarIdx();
   enfileirar([{aba:'GYF_CONTA', registro: Object.assign({}, reg)}], []);
   if (campo === 'CONFERE') pintarLinhaGYF(id); else pintarConferidoGYF(id);
+}
+/* Guia não sacada: a marca de que o alvará daquele processo ainda não foi
+   levantado. Nada a ver com a conferência do valor — é outra pergunta sobre a
+   mesma linha —, por isso vive no seu próprio campo e na sua própria coluna. */
+const guiaNaoSacada = c => String((c||{}).GUIA_NAO_SACADA||'').toUpperCase() === 'SIM';
+function marcarGuiaGYF(id, marcado){
+  campoGYF(id, 'GUIA_NAO_SACADA', marcado ? 'SIM' : '');
 }
 /* o campo fica em vermelho quando o valor conferido não é o da linha */
 const difConferido = c => {
