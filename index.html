@@ -166,11 +166,22 @@ td.obsCel .obsLinha{display:flex;align-items:center;gap:3px}
 td.obsCel .obsLinha input{flex:1 1 auto;min-width:0}
 td.obsCel .obsTexto{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* botãozinho de ícone: copiar o nome, abrir a observação */
-.btnIcone{border:1px solid transparent;background:none;border-radius:5px;cursor:pointer;
-  padding:1px 3px;font-size:13px;line-height:1.1;color:var(--ink3);vertical-align:middle;
-  opacity:.45;transition:opacity .12s,color .12s}
-tr:hover .btnIcone,.btnIcone:focus{opacity:1}
-.btnIcone:hover{border-color:var(--line);background:var(--surface2);color:var(--ink);opacity:1}
+/* Botãozinho de ícone: copiar o nome, abrir a observação. Sem esmaecer e com
+   borda própria — meio apagado e com símbolo incomum, ninguém achava. */
+.btnIcone{border:1px solid var(--line);background:var(--surface);border-radius:5px;
+  cursor:pointer;padding:1px 4px;font-size:12px;line-height:1.35;vertical-align:middle;
+  color:var(--ink2);flex:0 0 auto}
+.btnIcone:hover{border-color:var(--brand);background:var(--brand-l)}
+/* lista de observações já usadas: presa à tela, por cima de tudo, e larga o
+   bastante para a frase inteira caber */
+.sugObs{position:fixed;z-index:120;display:none;max-height:260px;overflow:auto;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:0 8px 24px rgba(0,0,0,.14);padding:4px}
+.sugObs.on{display:block}
+.sugObs button{display:block;width:100%;text-align:left;border:0;background:none;
+  font:inherit;font-size:12.5px;color:var(--ink);padding:6px 8px;border-radius:5px;
+  cursor:pointer;line-height:1.35;white-space:normal}
+.sugObs button:hover{background:var(--brand-l)}
 /* o texto inteiro da observação, para quem só pode ler */
 .obsInteira{white-space:pre-wrap;line-height:1.5;padding:10px 12px;border:1px solid var(--line);
   border-radius:var(--r);background:var(--surface2);font-size:13px}
@@ -527,7 +538,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v19.4';
+const VERSAO_APP = 'v19.6';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1367,7 +1378,7 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'pegouAnexoGYF', 'desfazerHistorico', 'confirmarDesfazerHistorico',
   'gravarImovel', 'apagarImovel', 'gravarAluguelParcela', 'confirmarGerarMensalidades',
   'confirmarBaixaAluguel', 'desfazerBaixaAluguel', 'formImovel', 'formAluguelParcela',
-  'formGerarMensalidades', 'formBaixaAluguel', 'marcarGuiaGYF', 'gravarObsGYF'];
+  'formGerarMensalidades', 'formBaixaAluguel', 'marcarGuiaGYF', 'gravarObsGYF', 'usarSugObs'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -4262,7 +4273,7 @@ function gyfConta(){
     + '<td><b>'+esc(c.CLIENTE||'—')+'</b>'
       + (String(c.CLIENTE||'').trim()
           ? ' <button class="btnIcone" title="Copiar o nome do cliente" '
-            + 'onclick="copiarClienteGYF(\''+c.ID+'\')">⧉</button>' : '')
+            + 'onclick="copiarClienteGYF(\''+c.ID+'\')">📋</button>' : '')
       + (ehDepositoGYF(c) ? ' <span class="tag t-ok">depósito do GYF</span>' : '')
       + (c.FICHA ? ' <span class="mini">ficha '+esc(c.FICHA)+'</span>' : '') + '</td>'
     + '<td class="num">'+(n(c.CREDITO) ? nMoeda(c.CREDITO) : '<span class="mini">—</span>')+'</td>'
@@ -4296,11 +4307,14 @@ function gyfConta(){
           + 'onchange="campoGYF(\''+c.ID+'\',\'VALOR_CONFERIDO\',this.value)">') + '</td>'
     + '<td class="obsCel"><div class="obsLinha">' + (soLeitura()
         ? '<span class="obsTexto">' + (c.OBS ? esc(c.OBS) : '<span class="mini">—</span>') + '</span>'
-        : '<input class="emLinha obs" list="obsGYFL" value="'+esc(c.OBS||'')+'" '
-          + 'title="'+esc(c.OBS||'')+'" '
+        : '<input class="emLinha obs" id="obs_'+c.ID+'" value="'+esc(c.OBS||'')+'" '
+          + 'title="'+esc(c.OBS||'')+'" autocomplete="off" '
+          + 'oninput="sugerirObsGYF(\''+c.ID+'\',this)" '
+          + 'onfocus="sugerirObsGYF(\''+c.ID+'\',this)" '
+          + 'onblur="fecharSugObs()" '
           + 'onchange="campoGYF(\''+c.ID+'\',\'OBS\',this.value)">')
       + '<button class="btnIcone" title="Ver e escrever a observação inteira" '
-      + 'onclick="verObsGYF(\''+c.ID+'\')">⤢</button></div></td>'
+      + 'onclick="verObsGYF(\''+c.ID+'\')">🔍</button></div></td>'
     + '<td class="guiaCel">' + (soLeitura()
         ? (guiaNaoSacada(c) ? '<span class="tag t-ok">não sacada</span>' : '<span class="mini">—</span>')
         : '<input type="checkbox" class="checkGuia" id="guia_'+c.ID+'"'
@@ -4357,8 +4371,6 @@ function gyfConta(){
     + '<div class="campo limpar"><label>&nbsp;</label>'
       + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
     + '</div>'
-    + '<datalist id="obsGYFL">'
-    + obsUsadasGYF().map(t => '<option value="'+esc(t)+'">').join('') + '</datalist>'
     + '<div class="tw"><table><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
     + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th>'
     + '<th class="confereCel">Conferência</th>'
@@ -4637,6 +4649,56 @@ function copiarClienteGYF(id){
    usadas primeiro, e não a conta corrente inteira: com milhares de linhas a
    lista pesaria mais do que ajudaria. */
 const TETO_SUGESTOES_OBS = 60;
+/* A lista do próprio navegador (<datalist>) nasce com a largura do campo, e o
+   campo da observação tem 186 px: o texto aparecia cortado na terceira
+   palavra, que é justamente o que não ajuda. Esta é uma lista nossa, presa à
+   tela e não à tabela, larga o bastante para ler a frase inteira antes de
+   escolher. */
+let SUG_OBS = null;
+function caixaSugObs(){
+  let c = document.getElementById('sugObs');
+  if (!c){
+    c = document.createElement('div');
+    c.id = 'sugObs'; c.className = 'sugObs';
+    document.body.appendChild(c);
+    // rolar a tabela com a lista aberta deixaria ela solta no meio da tela
+    window.addEventListener('scroll', fecharSugObs, true);
+  }
+  return c;
+}
+function sugerirObsGYF(id, el){
+  if (soLeitura()) return;
+  const txt = String(el.value||'').trim().toLowerCase();
+  const L = obsUsadasGYF()
+    .filter(t => t.toLowerCase() !== txt && (!txt || t.toLowerCase().indexOf(txt) > -1))
+    .slice(0, 8);
+  if (!L.length) return fecharSugObs();
+  const c = caixaSugObs();
+  SUG_OBS = {id};
+  /* o texto vai pelo conteúdo do botão, não por atributo: observação com
+     aspas ou apóstrofo quebraria o handler */
+  c.innerHTML = L.map(t => '<button type="button" onmousedown="usarSugObs(\''+id+'\',this)">'
+    + esc(t) + '</button>').join('');
+  const r = el.getBoundingClientRect();
+  const larg = 420;
+  c.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - larg - 12))) + 'px';
+  c.style.top = Math.round(r.bottom + 2) + 'px';
+  c.style.width = larg + 'px';
+  c.classList.add('on');
+}
+/* mousedown e não click: o clique viria depois do blur, que já fechou a lista */
+function usarSugObs(id, bt){
+  const t = bt.textContent || '';
+  const el = document.getElementById('obs_' + id);
+  if (el) el.value = t;
+  fecharSugObs();
+  campoGYF(id, 'OBS', t);
+}
+function fecharSugObs(){
+  const c = document.getElementById('sugObs');
+  if (c){ c.classList.remove('on'); c.innerHTML = ''; }
+  SUG_OBS = null;
+}
 function obsUsadasGYF(){
   const conta = new Map();
   (DB.GYF_CONTA||[]).forEach(c => {
