@@ -550,7 +550,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v19.8';
+const VERSAO_APP = 'v19.9';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -1413,7 +1413,8 @@ const ACOES_ALTERAM = ['gravarAcesso','gravarCP','gravarCR','gravarComissionado'
   'pegouAnexoGYF', 'desfazerHistorico', 'confirmarDesfazerHistorico',
   'gravarImovel', 'apagarImovel', 'gravarAluguelParcela', 'confirmarGerarMensalidades',
   'confirmarBaixaAluguel', 'desfazerBaixaAluguel', 'formImovel', 'formAluguelParcela',
-  'formGerarMensalidades', 'formBaixaAluguel', 'marcarGuiaGYF', 'gravarObsGYF', 'usarSugObs'];
+  'formGerarMensalidades', 'formBaixaAluguel', 'marcarGuiaGYF', 'gravarObsGYF', 'usarSugObs',
+  'numerarOrdemGYF'];
 /* liga o modo consulta na tela: o corpo ganha a marca, o CSS esconde os botões
    que alteram e o cabeçalho avisa o usuário do que ele pode fazer */
 function marcarModoConsulta(){
@@ -4121,7 +4122,8 @@ function dadosGYFProcessos(){
    anterior ao primeiro lançamento, deduzido do próprio arquivo (saldo da
    primeira linha menos o que ela movimentou), para a coluna continuar batendo
    com o extrato de onde ela veio. */
-const ordemGYF = c => String(c.ORDEM||'') === '' ? 0 : n(c.ORDEM);
+const temOrdemGYF = c => String((c||{}).ORDEM||'').trim() !== '';
+const ordemGYF = c => temOrdemGYF(c) ? n(c.ORDEM) : 0;
 /* Cada arquivo importado é um bloco, e dentro do bloco vale a ordem das linhas
    do próprio arquivo — não a data de cada uma. É assim que o Saldo KN fica
    certo: o extrato do GYF tem várias linhas no mesmo dia, e o saldo corre na
@@ -4150,14 +4152,22 @@ function contaGYFOrdenada(){
     const r = l ? ref.get(l) : null;
     return {data: (r && r.data) || String(c.DATA||''), quando: (r && r.quando) || '', lote:l};
   };
+  /* A ordem em que as linhas chegaram da planilha é a ordem em que foram
+     gravadas, que é a ordem do arquivo. Ela é o último critério de desempate —
+     e é o que salva as importações antigas, feitas antes de o sistema numerar
+     as linhas. O ID NUNCA entra aqui: ele é sorteado, e desempatar por ele
+     embaralhava justamente os extratos como o do GYF, em que todas as linhas
+     têm a mesma data e só a sequência do arquivo faz o Saldo KN fechar. */
+  const comoVeio = new Map((DB.GYF_CONTA||[]).map((c,i) => [c.ID, i]));
   const L = (DB.GYF_CONTA||[]).slice().sort((a,b) => {
     const x = chave(a), y = chave(b);
     return String(x.data).localeCompare(String(y.data))
       || String(x.quando).localeCompare(String(y.quando))
       || String(x.lote).localeCompare(String(y.lote))
-      || (ordemGYF(a) - ordemGYF(b))
-      || String(a.DATA||'').localeCompare(String(b.DATA||''))
-      || String(a.ID||'').localeCompare(String(b.ID||''));
+      /* a numeração só decide quando as DUAS linhas a têm: misturar numerada
+         com não numerada jogaria as sem número todas para o começo */
+      || (temOrdemGYF(a) && temOrdemGYF(b) ? ordemGYF(a) - ordemGYF(b) : 0)
+      || (comoVeio.get(a.ID) - comoVeio.get(b.ID));
   });
   const p = L.find(c => String(c.SALDO||'').trim() !== '');
   const inicial = p ? rd(n(p.SALDO) - n(p.CREDITO) + n(p.DEBITO)) : 0;
@@ -4888,12 +4898,42 @@ function gyfImportacoes(){
     : '<tr><td colspan="6">' + vazio('Nenhuma importação registrada',
         manuais ? 'As ' + manuais + ' linha(s) que existem foram lançadas à mão, não vieram de arquivo.'
                 : 'Importe uma planilha ou um PDF nas abas de processos ou de conta corrente.') + '</td></tr>';
-  return '<div class="tw"><table><thead><tr><th>Importado em</th><th>Arquivo</th><th>Para</th>'
+  const semOrdem = lotesSemOrdem();
+  return (semOrdem.length && !soLeitura()
+      ? '<div class="aviso">' + semOrdem.length + ' importação(ões) de conta corrente vieram de uma '
+        + 'versão que ainda não numerava as linhas. A ordem delas está correta na tela, mas só se '
+        + 'sustenta enquanto as linhas não forem remexidas. '
+        + '<button class="btn sm" onclick="numerarOrdemGYF()">Gravar a ordem dos arquivos</button></div>'
+      : '')
+    + '<div class="tw"><table><thead><tr><th>Importado em</th><th>Arquivo</th><th>Para</th>'
     + '<th class="num">Linhas</th><th>Por</th><th></th></tr></thead><tbody>'+linhas+'</tbody></table></div>'
     + '<p class="mini">Excluir uma importação apaga do sistema <b>todas as linhas que vieram daquele '
     + 'arquivo</b> — serve para quando se importa o arquivo errado ou duas vezes. Linhas lançadas à mão '
     + 'não entram em nenhuma importação e não são tocadas.'
     + (manuais ? ' Hoje há ' + manuais + ' linha(s) lançada(s) à mão.' : '') + '</p>';
+}
+/* Importação antiga, feita antes de o sistema numerar as linhas: a ordem só
+   se sustenta enquanto as linhas ficarem na planilha onde estão. Numerar grava
+   a sequência na própria linha e a torna definitiva. */
+const lotesSemOrdem = () => lotesGYF().filter(l => l.aba === 'GYF_CONTA'
+  && (DB.GYF_CONTA||[]).some(r => String(r.LOTE||'') === l.lote && !temOrdemGYF(r)));
+function numerarOrdemGYF(){
+  if (bloqueiaConsulta()) return;
+  const faltam = lotesSemOrdem();
+  if (!faltam.length) return toast('Todas as importações já estão numeradas.','ok');
+  /* parte da ordem que está na tela agora — a mesma que o Saldo KN segue */
+  const seq = new Map(contaGYFOrdenada().L.map((c,i) => [c.ID, i]));
+  const lote = [];
+  faltam.forEach(l => {
+    (DB.GYF_CONTA||[]).filter(r => String(r.LOTE||'') === l.lote)
+      .sort((a,b) => (seq.get(a.ID) - seq.get(b.ID)))
+      .forEach((r, i) => lote.push({aba:'GYF_CONTA', registro: Object.assign({}, r, {ORDEM: i + 1})}));
+  });
+  if (!lote.length) return toast('Nada para numerar.','ok');
+  if (!confirm('Numerar ' + lote.length + ' linha(s) de ' + faltam.length + ' importação(ões)?\n\n'
+    + 'A ordem que está na tela agora passa a ficar gravada em cada linha.')) return;
+  salvarLoteRapido(lote);
+  toast(lote.length + ' linha(s) numerada(s). A ordem dos arquivos agora é definitiva.','ok');
 }
 async function excluirImportGYF(lote){
   if (bloqueiaExclusao()) return;
