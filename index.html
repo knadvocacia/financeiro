@@ -13,8 +13,10 @@
      para o usuário sempre pegar a versão nova, esse peso vinha de novo a cada
      abertura. Em arquivo, o navegador guarda e a página volta a abrir rápido.
      O manifesto é montado em all.js, com o endereço do próprio site. -->
-<link rel="icon" type="image/png" sizes="192x192" href="icone-192.png">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<!-- Os nomes têm o sufixo que o navegador pôs ao baixar (_5, _7) e foi assim
+     que os arquivos subiram para o repositório. Precisam casar exatamente. -->
+<link rel="icon" type="image/png" sizes="192x192" href="icone-192_5.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon_7.png">
 <link rel="manifest" id="manifesto">
 <meta name="theme-color" content="#0b5d5a">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -397,6 +399,14 @@ select.emLinha{border:1px solid var(--line);border-radius:var(--r);padding:4px 6
 /* guia não sacada: um quadradinho verde entre a observação e os anexos */
 th.guiaCel,td.guiaCel{width:1%;white-space:nowrap;text-align:center}
 th.guiaCel{font-size:10px;line-height:1.15}
+/* cabeçalho que ordena: parece cabeçalho, responde como botão */
+button.thOrd{border:0;background:none;font:inherit;color:inherit;padding:0;cursor:pointer;
+  display:inline-flex;align-items:center;gap:4px}
+button.thOrd .seta{font-size:10px;opacity:.45}
+button.thOrd:hover{color:var(--brand)}
+button.thOrd:hover .seta{opacity:1}
+button.thOrd.on{color:var(--brand)}
+button.thOrd.on .seta{opacity:1}
 input.checkGuia{width:17px;height:17px;accent-color:var(--pos);cursor:pointer;margin:0;vertical-align:middle}
 td.anexCel{white-space:nowrap}
 th.anexCel,td.anexCel{width:1%}
@@ -540,7 +550,7 @@ table.dre tr.recuo2 td{color:var(--ink3);font-size:12.5px}
    CONFIGURAÇÃO — cole aqui a URL /exec do seu Apps Script
    ══════════════════════════════════════════════════════════ */
 const API_URL = 'https://script.google.com/macros/s/AKfycbzNNoolgJTQ5fKDmQ9ieSdWoLQrdKpRZB_GrxGHqtFjAFagZYoZ5a7_cCzfuDnvk05h/exec';
-const VERSAO_APP = 'v19.7';
+const VERSAO_APP = 'v19.8';
 
 /* ── ESTADO ── */
 let DB = {}, USER = null, ABA = 'conciliacao', SUB = '', FILTROS = {};
@@ -687,8 +697,9 @@ function pintarNet(){
     description:'Controle financeiro do escritório',
     start_url: base, scope: base, display:'standalone',
     background_color:'#000000', theme_color:'#0b5d5a',
-    icons:[{src: base+'icone-192.png', sizes:'192x192', type:'image/png', purpose:'any'},
-           {src: base+'icone-512.png', sizes:'512x512', type:'image/png', purpose:'any'}]
+    // mesmos nomes com que os arquivos estão no repositório
+    icons:[{src: base+'icone-192_5.png', sizes:'192x192', type:'image/png', purpose:'any'},
+           {src: base+'icone-512_5.png', sizes:'512x512', type:'image/png', purpose:'any'}]
   };
   try{
     link.href = URL.createObjectURL(new Blob([JSON.stringify(m)], {type:'application/manifest+json'}));
@@ -4193,10 +4204,23 @@ function dadosGYFConta(){
   if (FILTROS.gyfDif === 'valor') L = L.filter(c => difConferido(c));
   if (FILTROS.gyfDif === 'obs') L = L.filter(c => String(c.OBS||'').trim());
   if (FILTROS.gyfDif === 'guia') L = L.filter(guiaNaoSacada);
-  return {L, todos, marca, inicial:o.inicial,
+  /* O saldo final é o da última linha NA ORDEM DOS ARQUIVOS, e não a última
+     linha da tela: ordenar por data muda o que aparece embaixo, mas não muda
+     qual lançamento fecha a conta. */
+  const saldoFim = L.length ? L[L.length-1]._saldo : o.inicial;
+  /* A ordem natural desta tela é a dos arquivos importados — é ela que faz a
+     coluna Saldo KN bater linha a linha. Clicar em "Data" reordena só o que se
+     vê; o saldo de cada linha continua sendo o que veio do arquivo dela. */
+  if (FILTROS.gyfOrd){
+    const pos = new Map(o.L.map((c,i) => [c.ID, i]));
+    const sinal = FILTROS.gyfOrd === 'data-desc' ? -1 : 1;
+    L = L.slice().sort((a,b) =>
+      sinal * String(a.DATA||'').localeCompare(String(b.DATA||''))
+      || (pos.get(a.ID) - pos.get(b.ID)));   // empate: mantém a ordem do arquivo
+  }
+  return {L, todos, marca, inicial:o.inicial, saldoFim,
     credito: rd(L.reduce((t,c) => t + n(c.CREDITO), 0)),
     debito:  rd(L.reduce((t,c) => t + n(c.DEBITO), 0)),
-    saldoFim: L.length ? L[L.length-1]._saldo : o.inicial,
     saldoGeral: o.L.length ? o.L[o.L.length-1]._saldo : o.inicial,
     conferido: rd(L.reduce((t,c) => t + n(c.VALOR_CONFERIDO), 0)),
     depositado: rd(L.filter(ehDepositoGYF).reduce((t,c) => t + n(c.DEBITO), 0))};
@@ -4395,7 +4419,13 @@ function gyfConta(){
     + '<div class="campo limpar"><label>&nbsp;</label>'
       + '<button class="btn sec" onclick="FILTROS={};render()">Limpar</button></div>'
     + '</div>'
-    + '<div class="tw"><table><thead><tr><th>Data</th><th>Cliente</th><th class="num">Crédito KN</th>'
+    + '<div class="tw"><table><thead><tr>'
+    + '<th><button class="thOrd'+(FILTROS.gyfOrd ? ' on' : '')+'" onclick="ordenarGYFData()" '
+    + 'title="'+(FILTROS.gyfOrd === 'data' ? 'Da mais antiga para a mais nova — clique para inverter'
+        : FILTROS.gyfOrd === 'data-desc' ? 'Da mais nova para a mais antiga — clique para voltar à ordem dos arquivos'
+        : 'Clique para ordenar por data')+'">Data <span class="seta">'
+    + (FILTROS.gyfOrd === 'data' ? '↑' : FILTROS.gyfOrd === 'data-desc' ? '↓' : '⇅')
+    + '</span></button></th><th>Cliente</th><th class="num">Crédito KN</th>'
     + '<th class="num">Débito KN</th><th class="num">Saldo KN</th><th></th>'
     + '<th class="confereCel">Conferência</th>'
     + '<th class="confCel">Valor conferido</th><th class="obsCel">Obs</th>'
@@ -4421,6 +4451,11 @@ function gyfConta(){
     + seletor
     + '<p class="mini"><b>Conferência</b>: marque a linha como <b>valor correto</b> e ela fica verde, ou '
     + '<b>valor errado</b> e ela fica vermelha. Os números no alto da tela contam as três '
+    + (FILTROS.gyfOrd
+        ? 'A lista está ordenada por data; o <b>Saldo KN</b> de cada linha é o do arquivo de onde ela '
+          + 'veio, então nesta ordem ele não se lê de cima para baixo. Clique em "Data" de novo para '
+          + 'voltar à ordem dos arquivos. '
+        : '')
     + 'situações e servem de atalho: clique em um para ver só aquelas linhas e clique de novo '
     + 'para voltar. O filtro <b>Tipo</b> separa Crédito KN de Débito KN. '
     + '<b>Anexos</b>: arraste documentos ou fotos para o <b>+</b> da linha, ou clique nele '
@@ -4783,6 +4818,14 @@ const confereGYF = c => {
 };
 /* clicar no mesmo número de novo tira o filtro: é o jeito de voltar sem ter
    de procurar o seletor */
+/* Três estados, e não dois: crescente, decrescente e de volta à ordem dos
+   arquivos. Sem o terceiro, não haveria como voltar à ordem em que o Saldo KN
+   se lê de cima para baixo. */
+function ordenarGYFData(){
+  FILTROS.gyfOrd = FILTROS.gyfOrd === 'data' ? 'data-desc'
+                 : FILTROS.gyfOrd === 'data-desc' ? '' : 'data';
+  render();
+}
 function filtroConfGYF(k){
   FILTROS.gyfDif = (!k || FILTROS.gyfDif === k) ? '' : k;
   render();
